@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=21">
+<link rel="stylesheet" href="app.css?v=22">
 </head>
 <body>
 <header id="top">
@@ -57,6 +57,20 @@
     </p>
     <p class="note">翻譯模型第一次要下載，幾 GB，建議開會前先在家裡或辦公室網路下載好。下載完翻譯就在這台電腦上做，不會傳出去。<br>
     語音辨識若顯示「Google 雲端」，代表聲音會送到 Google 轉成文字；可以按「下載本機語音辨識」試試看能不能改在電腦上做。</p>
+    <h3>語音辨識方式</h3>
+    <label class="eng"><input type="radio" name="asr" value="browser"> <b>瀏覽器內建</b> <span class="note">免費。電腦版 Chrome 最好用；iPhone 上比較容易漏字、斷句怪。</span></label>
+    <label class="eng"><input type="radio" name="asr" value="openai"> <b>OpenAI 雲端辨識</b> <span class="note">網頁自己錄音，每講完一段（或最多約 12 秒）送到 OpenAI 轉成文字，再翻成中文。iPhone 也穩，但字幕會慢幾秒，要付費。</span></label>
+    <div id="openaiBox" class="claudeBox" hidden>
+      <p class="note"><b>每個人用自己的 OpenAI API 金鑰。</b>和 Claude 金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
+      <label class="fld">你的 OpenAI API 金鑰
+        <span class="keyrow"><input type="password" id="okey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk- 開頭的金鑰"><button type="button" id="okeyShow">顯示</button></span>
+      </label>
+      <p id="okeySaved" class="note"></p>
+      <p class="btns"><button type="button" id="okeyTest">測試金鑰</button><button type="button" id="okeyChange">更換金鑰</button><button type="button" id="okeyDel">刪除金鑰</button></p>
+      <p id="okeyMsg" class="note"></p>
+      <p class="note">還沒有金鑰：打開 OpenAI 的 <a href="https://platform.openai.com/" target="_blank" rel="noopener">API Platform</a> 網站，註冊並儲值後，建立一把 API 金鑰，複製後貼到上面，再按「測試金鑰」。</p>
+      <p class="note">用的是 OpenAI 的 gpt-transcribe 模型，官方價格每分鐘聲音 0.0045 美元（一小時約 0.27 美元，約台幣 9 塊），只算送出去的聲音，安靜沒講話的時間不送。翻譯的 Claude 費用另外算。實際以 OpenAI 的帳單為準。</p>
+    </div>
     <h3>翻譯方式</h3>
     <label class="eng"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
     <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude</b> <span class="note">手機、平板也能用。每句講完約一兩秒出中文。</span></label>
@@ -94,6 +108,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

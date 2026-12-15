@@ -562,15 +562,196 @@
     updateStatus();
   }
 
+
+  /* ---------- OpenAI 雲端辨識：網頁自己錄音，有停頓就切一段送去轉文字 ---------- */
+  var OA_MODEL = 'gpt-transcribe';
+  var OA_PRICE = 0.0045;               // 美元／每分鐘聲音（OpenAI 官方價格）
+  var CR = 16000;                      // 送出去的取樣率
+  var HALLU = /^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしくお願いします|お願いします)?|お疲れ様でした|thank you( so much)? for watching|thanks for watching|subtitles by.*|字幕.*|\.+|…+)[。.!！\s]*$/i;
+  function asrMode() { return load('asr', 'browser') === 'openai' ? 'openai' : 'browser'; }
+  function oaKey() { return (load('okey', '') || '').trim(); }
+  var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
+             noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja' };
+  var FRAME_MS = 85;
+
+  function startCloud() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { stopAll('這個瀏覽器不能錄音'); return; }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    var ctx = new AC();
+    cl.ctx = ctx; cl.on = true; cl.lang = st.src;
+    if (ctx.state === 'suspended') ctx.resume();
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
+      if (!cl.on || cl.ctx !== ctx) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      cl.stream = stream;
+      var src = ctx.createMediaStreamSource(stream);
+      var node = ctx.createScriptProcessor(4096, 1, 1);
+      FRAME_MS = 4096 / ctx.sampleRate * 1000;
+      node.onaudioprocess = function (e) { onAudio(e.inputBuffer.getChannelData(0), ctx.sampleRate); };
+      src.connect(node); node.connect(ctx.destination);   // 要接到輸出才會跑（輸出是靜音）
+      cl.srcNode = src; cl.node = node;
+      resetClip();
+      updateStatus();
+    }).catch(function (e) {
+      stopAll(e && e.name === 'NotAllowedError'
+        ? (IS_IOS ? '麥克風被擋住了。請到 iPhone「設定」的 Safari 設定把「麥克風」改成允許，再重新整理。' : '麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許。')
+        : '拿不到麥克風，請確認沒有其他 App 正在用麥克風。');
+    });
+  }
+  function stopCloud() {
+    if (!cl.on) return;
+    cutClip(true);
+    cl.on = false;
+    if (cl.node) { cl.node.onaudioprocess = null; try { cl.node.disconnect(); cl.srcNode.disconnect(); } catch (e) {} }
+    if (cl.stream) cl.stream.getTracks().forEach(function (t) { t.stop(); });
+    if (cl.ctx) { try { cl.ctx.close(); } catch (e) {} }
+    cl.node = cl.srcNode = cl.stream = cl.ctx = null;
+  }
+  function resetClip() { cl.buf = []; cl.bufLen = 0; cl.speechMs = 0; cl.silenceMs = 0; }
+
+  // 把 48 kHz（或其他）降到 16 kHz
+  function downsample(x, rate) {
+    if (rate === CR) return new Float32Array(x);
+    var ratio = rate / CR, n = Math.floor(x.length / ratio), out = new Float32Array(n);
+    for (var i = 0; i < n; i++) {
+      var a = Math.floor(i * ratio), b = Math.min(x.length, Math.floor((i + 1) * ratio)), sum = 0;
+      for (var j = a; j < b; j++) sum += x[j];
+      out[i] = sum / Math.max(1, b - a);
+    }
+    return out;
+  }
+  function onAudio(x, rate) {
+    if (!cl.on) return;
+    var sum = 0;
+    for (var i = 0; i < x.length; i++) sum += x[i] * x[i];
+    var rms = Math.sqrt(sum / x.length);
+    // 背景噪音慢慢跟著環境調整；說話的聲音要比噪音大三倍
+    if (rms < cl.noise * 2) cl.noise = cl.noise * 0.97 + rms * 0.03; else cl.noise = cl.noise * 0.999 + rms * 0.001;
+    var speaking = rms > Math.max(0.008, cl.noise * 3);
+    cl.buf.push({ d: downsample(x, rate), rms: rms, sp: speaking });
+    cl.bufLen += FRAME_MS;
+    if (speaking) { cl.speechMs += FRAME_MS; cl.silenceMs = 0; } else cl.silenceMs += FRAME_MS;
+
+    if (cl.speechMs < 250) {
+      // 還沒開始講：只留最後約 0.5 秒，當作開頭，免得第一個字被切掉
+      while (cl.buf.length > 1 && (cl.buf.length - 1) * FRAME_MS > 500) { cl.buf.shift(); cl.bufLen -= FRAME_MS; }
+      if (!speaking) cl.speechMs = Math.max(0, cl.speechMs - FRAME_MS / 2);
+      return;
+    }
+    if (cl.silenceMs >= 600 && cl.bufLen >= 1000) { cutClip(false); return; }   // 停頓 0.6 秒：一段講完
+    if (cl.bufLen >= 12000) cutClip(false, true);                               // 一直講不停：12 秒切一次
+  }
+  // forced：在最後 3 秒裡最安靜的地方切，後面的聲音留給下一段（不重疊，所以不會重複）
+  function cutClip(final, forced) {
+    var frames = cl.buf;
+    if (!frames.length) return;
+    var keep = [];
+    if (forced && !final) {
+      var look = Math.min(frames.length - 1, Math.round(3000 / FRAME_MS)), best = frames.length - 1;
+      for (var i = frames.length - 1; i >= frames.length - look; i--) if (frames[i].rms < frames[best].rms) best = i;
+      keep = frames.slice(best + 1); frames = frames.slice(0, best + 1);
+    } else if (!final) {
+      // 停頓的尾巴不用送，只留 0.3 秒
+      var tail = Math.max(0, Math.round((cl.silenceMs - 300) / FRAME_MS));
+      if (tail > 0 && tail < frames.length) frames = frames.slice(0, frames.length - tail);
+    }
+    var speech = cl.speechMs;
+    resetClip();
+    keep.forEach(function (f) { cl.buf.push(f); cl.bufLen += FRAME_MS; if (f.sp) cl.speechMs += FRAME_MS; });
+    if (speech < 250) return;                                   // 只有雜音，不送
+    var n = 0; frames.forEach(function (f) { n += f.d.length; });
+    var pcm = new Float32Array(n), o = 0;
+    frames.forEach(function (f) { pcm.set(f.d, o); o += f.d.length; });
+    var seg = newSeg(cl.lang);
+    seg.src = '🎧 辨識中…'; seg.pending = true;
+    renderSeg(seg);
+    cl.q.push({ seg: seg, wav: wavBlob(pcm), sec: n / CR, lang: cl.lang });
+    pumpCloud();
+  }
+  function wavBlob(f) {
+    var b = new ArrayBuffer(44 + f.length * 2), v = new DataView(b);
+    function w(o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }
+    w(0, 'RIFF'); v.setUint32(4, 36 + f.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, CR, true);
+    v.setUint32(28, CR * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, f.length * 2, true);
+    for (var i = 0; i < f.length; i++) { var x = Math.max(-1, Math.min(1, f[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+    return new Blob([b], { type: 'audio/wav' });
+  }
+  // 前面幾句的原文當作提示，讓接起來的字比較連貫
+  function prevText(seg) {
+    var out = '';
+    for (var i = st.segs.indexOf(seg) - 1; i >= 0 && out.length < 200; i--) {
+      var s = st.segs[i];
+      if (s.lang === seg.lang && s.final && !s.pending && !s.noAsr) out = s.src + ' ' + out;
+    }
+    return out.trim().slice(-200);
+  }
+  function transcribe(job, key) {
+    var fd = new FormData();
+    fd.append('file', job.wav, 'clip.wav');
+    fd.append('model', OA_MODEL);
+    var used = cl.langField;
+    if (used === 'languages') fd.append('languages[]', job.lang); else fd.append('language', job.lang);
+    var p = prevText(job.seg); if (p) fd.append('prompt', p);
+    fd.append('response_format', 'json');
+    return fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST', headers: { 'Authorization': 'Bearer ' + key }, body: fd
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var j = null; try { j = JSON.parse(t); } catch (e) {}
+        if (r.ok) return (j && j.text) || '';
+        var msg = (j && j.error && j.error.message) || t || ('HTTP ' + r.status);
+        // 如果 OpenAI 不收 languages，就改用舊的 language 再送一次
+        if (r.status === 400 && used === 'languages' && /language/i.test(msg)) { cl.langField = 'language'; return transcribe(job, key); }
+        var err = new Error(msg); err.status = r.status; err.code = j && j.error && j.error.code; throw err;
+      });
+    });
+  }
+  function oaErrText(e) {
+    if (e.status === 401) return 'OpenAI 金鑰不對，請到「設定與檢查」更換';
+    if (e.status === 429 && /quota|billing/i.test(e.message + ' ' + (e.code || ''))) return 'OpenAI 帳戶額度用完了，請到 OpenAI 網站儲值';
+    if (e.status === 429) return 'OpenAI 太忙或送太快，這段沒辨識到';
+    if (!e.status) return '連不上 OpenAI，這段沒辨識到';
+    return 'OpenAI 有問題（' + e.status + '），這段沒辨識到';
+  }
+  function pumpCloud() {
+    while (cl.inflight < 3 && cl.q.length) runCloud(cl.q.shift());
+  }
+  function runCloud(job) {
+    var seg = job.seg, key = oaKey();
+    if (!key) { seg.pending = false; seg.noAsr = true; seg.src = '（還沒填 OpenAI 金鑰，這段沒辨識）'; seg.final = true; seg.done = true; seg.err = '（沒有翻譯）'; renderSeg(seg); return; }
+    cl.inflight++;
+    transcribe(job, key).then(function (text) {
+      cl.sentSec += job.sec;
+      text = (text || '').trim();
+      seg.pending = false;
+      if (!text || (HALLU.test(text) && job.sec < 8)) { removeSeg(seg); return; }
+      seg.src = text; seg.final = true; seg.dirty = false;
+      renderSeg(seg);
+      finalsQ.push(seg); pump();
+    }).catch(function (e) {
+      var m = oaErrText(e);
+      seg.pending = false; seg.noAsr = true; seg.src = '（' + m + '）'; seg.final = true; seg.done = true; seg.err = '（沒有翻譯）';
+      renderSeg(seg);
+      if (e.status === 401 || (e.status === 429 && /額度/.test(m))) stopAll(m);
+    }).then(function () { cl.inflight--; pumpCloud(); updateStatus(); });
+  }
+  function cloudCost() {
+    var min = cl.sentSec / 60, usd = min * OA_PRICE;
+    return '已送 ' + (min < 10 ? min.toFixed(1) : Math.round(min)) + ' 分鐘聲音，約 US$' + usd.toFixed(usd < 0.1 ? 3 : 2);
+  }
+
   function startAll() {
-    if (!SR) { toast('這個瀏覽器沒有語音辨識，請用電腦版 Chrome'); return; }
+    var cloudMode = asrMode() === 'openai';
+    if (cloudMode && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
+    if (!cloudMode && !SR) { toast('這個瀏覽器沒有語音辨識，請用電腦版 Chrome，或在「設定與檢查」改用 OpenAI 雲端辨識'); return; }
     st.running = true;
     st.quickEnds = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     clearEmpty();
     if (engine() === 'chrome') getTranslator(st.src);
     else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
-    checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
+    if (cloudMode) startCloud();
+    else checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
     keepAwake();
   }
   function stopAll(msg) {
@@ -578,11 +759,13 @@
     var r = st.rec; st.rec = null;
     flushInterim();
     if (r) { try { r.stop(); } catch (e) {} }
+    stopCloud();
     $('#mic').classList.remove('on'); $('#mic').textContent = '🎤 開始';
     if (st.wake) { try { st.wake.release(); } catch (e) {} st.wake = null; }
     if (msg) { setStatus(msg); toast(msg); } else updateStatus();
   }
   function restartRec() {
+    if (cl.on) { cutClip(true); cl.lang = st.src; return; }
     var r = st.rec; st.rec = null;
     flushInterim();
     if (r) { try { r.abort(); } catch (e) {} }
@@ -622,6 +805,7 @@
     ['ja', 'en'].forEach(function (l) {
       var a = asrLabel(l); html += li(a[0], LANGS[l].label + '語音辨識：' + a[1]);
     });
+    html += li(oaKey() ? 'ok' : 'mid', 'OpenAI 雲端辨識：' + (oaKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'openai' ? '（現在用這個）' : ''));
     ['ja', 'en'].forEach(function (l) {
       var t = trLabel(l); html += li(t[0], 'Chrome 內建 ' + LANGS[l].label + ' → 中文：' + t[1]);
     });
@@ -642,14 +826,17 @@
     var L = LANGS[st.src].label;
     var t = trLabel(st.src);
     var parts = [];
-    if (st.running) parts.push('正在聽' + L + (st.rec && st.rec._local ? '（本機辨識）' : ''));
+    if (st.running) parts.push('正在聽' + L + (cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : st.rec && st.rec._local ? '（本機辨識）' : ''));
+    else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
     else parts.push('對方說' + L + '，按開始');
     if (engine() === 'claude') parts.push('翻譯：Claude ' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? '' : '（還沒填金鑰）'));
     else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]));
     setStatus(parts.join(' ｜ '));
   }
   function checkBrowser() {
-    if (!SR) {
+    if (asrMode() === 'openai' && !oaKey()) {
+      banner('已選 OpenAI 雲端辨識。請先按下方「設定與檢查」，填入你的 OpenAI API 金鑰。');
+    } else if (!SR && asrMode() !== 'openai') {
       banner('這個瀏覽器沒有語音辨識功能。請用電腦版 Chrome、Android 的 Chrome，或 iPhone 的 Safari（iOS 14.5 以上）打開。');
     } else if (engine() === 'claude' && !claudeKey()) {
       banner((HAS_TR ? '' : '這台裝置沒有 Chrome 內建翻譯，所以用 Claude 翻譯。') + '請先按下方「設定與檢查」，填入你的 Claude API 金鑰。');
@@ -805,6 +992,58 @@
     store('ckey', ''); keyEl.value = ''; client = null; $('#keyMsg').textContent = '已從這台裝置刪除金鑰'; renderKeySaved(); renderChecks(); updateStatus(); checkBrowser();
   });
 
+  /* ---------- 語音辨識方式、OpenAI 金鑰 ---------- */
+  function renderAsr() {
+    var m = asrMode();
+    Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) { r.checked = r.value === m; });
+    $('#openaiBox').hidden = m !== 'openai';
+    var k = oaKey();
+    $('#okeySaved').textContent = k ? '這台裝置已存一把金鑰：' + maskKey(k) : '這台裝置還沒存金鑰';
+    $('#okeyChange').hidden = !k; $('#okeyDel').hidden = !k;
+    updateStatus(); checkBrowser();
+  }
+  function askOKey(msg) {
+    openSetup();
+    $('#okeyMsg').textContent = msg || '請貼上你自己的 OpenAI API 金鑰';
+    var k = $('#okey'); setTimeout(function () { if (k.scrollIntoView) k.scrollIntoView({ block: 'center' }); k.focus(); }, 50);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) {
+    r.addEventListener('change', function () {
+      if (!r.checked) return;
+      var was = st.running;
+      if (was) stopAll();
+      store('asr', r.value); renderAsr(); renderChecks();
+      if (r.value === 'openai' && !oaKey()) askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰');
+      toast('改用' + (r.value === 'openai' ? ' OpenAI 雲端辨識' : '瀏覽器內建辨識') + (was ? '，請再按開始' : ''));
+    });
+  });
+  var okeyEl = $('#okey');
+  okeyEl.value = oaKey();
+  okeyEl.addEventListener('input', function () { store('okey', okeyEl.value.trim()); $('#okeyMsg').textContent = ''; renderAsr(); renderChecks(); });
+  $('#okeyShow').addEventListener('click', function () { okeyEl.type = okeyEl.type === 'password' ? 'text' : 'password'; this.textContent = okeyEl.type === 'password' ? '顯示' : '隱藏'; });
+  $('#okeyChange').addEventListener('click', function () {
+    okeyEl.value = ''; okeyEl.type = 'password'; $('#okeyShow').textContent = '顯示';
+    $('#okeyMsg').textContent = '貼上新的金鑰，舊的會被換掉'; okeyEl.focus();
+  });
+  $('#okeyTest').addEventListener('click', function () {
+    var msg = $('#okeyMsg'), key = oaKey();
+    if (!key) { msg.textContent = '請先貼上金鑰'; return; }
+    msg.textContent = '測試中…';
+    fetch('https://api.openai.com/v1/models/' + OA_MODEL, { headers: { 'Authorization': 'Bearer ' + key } }).then(function (r) {
+      if (r.ok) { msg.textContent = '✓ 金鑰可以用，也能用 ' + OA_MODEL + '。'; return; }
+      return r.text().then(function (t) {
+        var e = new Error(t); e.status = r.status;
+        msg.textContent = r.status === 404 ? '✗ 金鑰可以用，但這個帳戶還不能用 ' + OA_MODEL : '✗ ' + oaErrText(e).replace(/，這段沒辨識到/, '');
+      });
+    }).catch(function () { msg.textContent = '✗ 連不上 OpenAI'; });
+  });
+  $('#okeyDel').addEventListener('click', function () {
+    var b = $('#okeyDel');
+    if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = '再按一次確定刪除'; setTimeout(function () { b.classList.remove('sure'); b.textContent = '刪除金鑰'; }, 3000); return; }
+    b.classList.remove('sure'); b.textContent = '刪除金鑰';
+    store('okey', ''); okeyEl.value = ''; $('#okeyMsg').textContent = '已從這台裝置刪除金鑰'; renderAsr(); renderChecks();
+  });
+
   var gEl = $('#glossary');
   gEl.value = load('gloss', '');
   parseGloss(gEl.value);
@@ -814,6 +1053,7 @@
   layoutSplit();
   renderKeySaved();
   renderEngine();
+  renderAsr();
   setSrc(st.src);
   restore();
   Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en')]).then(function () {
