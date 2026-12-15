@@ -1,0 +1,10 @@
+name: ping (temporary)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ping.yml']
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
