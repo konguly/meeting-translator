@@ -492,8 +492,13 @@
     var done = r._done;
     if (!done) return full;
     if (full.indexOf(done) === 0) return full.slice(done.length);
-    // 辨識改了前面的字：照長度切，免得重送
-    return full.length > done.length ? full.slice(done.length) : '';
+    var n = 0, m = Math.min(full.length, done.length);
+    while (n < m && full[n] === done[n]) n++;
+    // 只改了已送那段最後幾個字：照長度切，免得重送
+    if (n >= done.length * 0.6) return full.length > done.length ? full.slice(done.length) : '';
+    // iPhone 自己把逐字稿重新開始了（整段變短或換掉）：從頭算，不要把新聽到的字吃掉
+    r._done = '';
+    return full;
   }
   function iosCommit(r, full, upto) {
     var rest = iosRest(r, full), part = rest.slice(0, upto).trim();
@@ -504,6 +509,16 @@
   }
   function iosResult(r, e) {
     var full = iosFull(e), last = e.results[e.results.length - 1];
+    var prev = r._full || '';
+    if (prev) {
+      var n = 0, mm = Math.min(full.length, prev.length);
+      while (n < mm && full[n] === prev[n]) n++;
+      if (n < prev.length * 0.6) {
+        // iPhone 自己把逐字稿重新開始了：畫面上還沒送的字先送去翻，免得不見，再從頭算
+        if (st.cur && st.cur.src) { commitFinal(st.cur.src); r._lastCommit = Date.now(); }
+        r._done = '';
+      }
+    }
     r._full = full;
     clearTimeout(r._pause);
     if (last && last.isFinal) { iosCommit(r, full, iosRest(r, full).length); return; }
