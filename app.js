@@ -712,10 +712,12 @@
   $('#clearBtn').addEventListener('click', function () {
     var b = this;
     if (!clearArm) {
-      b.textContent = '再按一次清除'; clearArm = setTimeout(function () { clearArm = null; b.textContent = '清除'; }, 3000);
+      // 按鈕字不變（免得變長擠到下一行），改成紅色並跳提示
+      b.classList.add('sure'); toast('再按一次「清除」就會全部清掉');
+      clearArm = setTimeout(function () { clearArm = null; b.classList.remove('sure'); }, 3000);
       return;
     }
-    clearTimeout(clearArm); clearArm = null; b.textContent = '清除';
+    clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
     st.segs = []; st.cur = null; finalsQ = [];
     store('log', []); showEmpty(); toast('已清除');
   });
