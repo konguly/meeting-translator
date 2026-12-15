@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=20">
+<link rel="stylesheet" href="app.css?v=21">
 </head>
 <body>
 <header id="top">
@@ -26,11 +26,6 @@
 </header>
 
 <div id="banner" class="banner" hidden></div>
-
-<div id="dictBar" class="dictBar" hidden>
-  <textarea id="dictBox" rows="1" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="聽寫框"></textarea>
-  <span class="dictTip">🎤 聽寫中（鍵盤收起來時，點這裡再打開）</span>
-</div>
 
 <main id="log" class="split">
   <section id="srcPane" class="pane srcPane" aria-label="原文"><div class="pad"></div></section>
@@ -62,11 +57,6 @@
     </p>
     <p class="note">翻譯模型第一次要下載，幾 GB，建議開會前先在家裡或辦公室網路下載好。下載完翻譯就在這台電腦上做，不會傳出去。<br>
     語音辨識若顯示「Google 雲端」，代表聲音會送到 Google 轉成文字；可以按「下載本機語音辨識」試試看能不能改在電腦上做。</p>
-    <div id="inputBox" hidden>
-      <h3>收音方式（iPhone）</h3>
-      <label class="eng"><input type="radio" name="inmode" value="sr"> <b>網頁語音辨識</b> <span class="note">原本的做法，按開始就聽。</span></label>
-      <label class="eng"><input type="radio" name="inmode" value="kb"> <b>鍵盤聽寫（試用）</b> <span class="note">用記事本那套 iPhone 聽寫：按開始後鍵盤會打開，再按鍵盤上的 🎤。要聽日文，鍵盤先切到日文鍵盤。鍵盤會一直開著；一陣子沒聲音聽寫可能自己停，再按一次 🎤 就好。</span></label>
-    </div>
     <h3>翻譯方式</h3>
     <label class="eng"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
     <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude</b> <span class="note">手機、平板也能用。每句講完約一兩秒出中文。</span></label>
@@ -104,6 +94,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>
