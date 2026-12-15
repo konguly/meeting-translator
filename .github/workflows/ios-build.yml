@@ -1,0 +1,69 @@
+name: iOS build (unsigned IPA)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
+
+      - name: Build (no signing)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project MeetingTranslator.xcodeproj \
+            -target MeetingTranslator \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Release-iphoneos/MeetingTranslator.app
+
+      - name: Make IPA
+        working-directory: ios
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/Release-iphoneos/MeetingTranslator.app Payload/
+          zip -qry MeetingTranslator.ipa Payload
+          ls -l MeetingTranslator.ipa
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ios/build.log
+          if-no-files-found: ignore
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeetingTranslator-ipa
+          path: ios/MeetingTranslator.ipa
+
+      - name: Publish to "ios-latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-latest --yes --cleanup-tag || true
+          gh release create ios-latest ios/MeetingTranslator.ipa \
+            --title "開會翻譯 iPhone App（最新版）" \
+            --notes "沒有簽名的安裝檔，用 Sideloadly 和自己的 Apple ID 安裝。commit ${GITHUB_SHA::7}" \
+            --target "${GITHUB_SHA}"

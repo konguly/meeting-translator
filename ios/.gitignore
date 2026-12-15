@@ -1,3 +1,7 @@
 xcuserdata/
 DerivedData/
 *.xcuserstate
+build/
+build.log
+Payload/
+*.ipa
