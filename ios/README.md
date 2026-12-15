@@ -7,7 +7,7 @@
 ## 第一次安裝（免費 Apple ID，用傳輸線）
 
 1. 在 Mac 上下載這個 repo（GitHub 網頁「Code」→「Download ZIP」，解壓縮）。
-2. 打開 `ios/MeetingTranslator.xcodeproj`（需要 Xcode 15 以上）。
+2. 打開 `ios/MeetingTranslator.xcodeproj`（需要 Xcode 16 以上，iOS 18 的手機要用 Xcode 16 才能安裝）。
 3. Xcode 左邊點最上面的「MeetingTranslator」專案 →「Signing & Capabilities」：
    勾「Automatically manage signing」，Team 選你的 Apple ID（沒有的話按「Add an Account」登入）。
 4. 「Bundle Identifier」改成你自己的、不會和別人重複的名字，例如 `com.你的名字.meetingtranslator`。
