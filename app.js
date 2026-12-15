@@ -378,13 +378,19 @@
     return r;
   }
   setSplit(parseFloat(load('split', '0.5')) || 0.5);
+  // 拖曳中線：按住移動超過 5px 才開始拖；點兩下（電腦或 iPhone）回到一半一半
+  var lastTap = 0;
+  function resetSplit() { setSplit(0.5); store('split', '0.5'); srcPane.scrollTop = srcPane.scrollHeight; zhPane.scrollTop = zhPane.scrollHeight; }
   divEl.addEventListener('pointerdown', function (e) {
     e.preventDefault();
     var top = srcPane.getBoundingClientRect().top, bottom = zhPane.getBoundingClientRect().bottom;
-    var keepS1 = atEnd(srcPane), keepS2 = atEnd(zhPane), r = 0.5;
-    divEl.classList.add('drag'); document.body.classList.add('dragging');
+    var keepS1 = atEnd(srcPane), keepS2 = atEnd(zhPane), r = null, y0 = e.clientY, dragging = false;
     try { divEl.setPointerCapture(e.pointerId); } catch (x) {}
     function move(ev) {
+      if (!dragging) {
+        if (Math.abs(ev.clientY - y0) < 5) return;
+        dragging = true; divEl.classList.add('drag'); document.body.classList.add('dragging');
+      }
       r = setSplit((ev.clientY - top) / Math.max(1, bottom - top));
       if (keepS1) srcPane.scrollTop = srcPane.scrollHeight;
       if (keepS2) zhPane.scrollTop = zhPane.scrollHeight;
@@ -392,12 +398,18 @@
     function up() {
       divEl.classList.remove('drag'); document.body.classList.remove('dragging');
       divEl.removeEventListener('pointermove', move); divEl.removeEventListener('pointerup', up); divEl.removeEventListener('pointercancel', up);
-      store('split', String(r));
+      if (dragging) { if (r !== null) store('split', String(r)); lastTap = 0; return; }
+      var now = Date.now();
+      if (now - lastTap < 350) { lastTap = 0; resetSplit(); } else lastTap = now;
     }
-    move(e);
     divEl.addEventListener('pointermove', move); divEl.addEventListener('pointerup', up); divEl.addEventListener('pointercancel', up);
   });
-  divEl.addEventListener('dblclick', function () { setSplit(0.5); store('split', '0.5'); });
+
+  // 不讓手機雙指縮放（iOS 不理會 user-scalable=no，要另外擋）
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) {
+    document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
   $('#toBottom').addEventListener('click', scrollEnd);
 
   function newSeg(lang) {
