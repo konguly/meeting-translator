@@ -443,7 +443,7 @@
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     var empty = logEl.querySelector('.empty'); if (empty) empty.remove();
     if (engine() === 'chrome') getTranslator(st.src);
-    else { loadSDK().catch(function () {}); if (!claudeKey()) toast('還沒填 Claude API 金鑰，請到「設定與檢查」填'); }
+    else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
     checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
     keepAwake();
   }
@@ -627,18 +627,28 @@
     $('#claudeBox').hidden = e !== 'claude';
     updateStatus(); checkBrowser();
   }
+  function askKey(msg) {
+    openSetup();
+    $('#keyMsg').textContent = msg || '請貼上你自己的 Claude API 金鑰';
+    var k = $('#ckey'); setTimeout(function () { if (k.scrollIntoView) k.scrollIntoView({ block: 'center' }); k.focus(); }, 50);
+  }
+  function maskKey(k) { return k.length > 12 ? k.slice(0, 7) + '…' + k.slice(-4) : '…'; }
+  function renderKeySaved() {
+    var k = claudeKey();
+    $('#keySaved').textContent = k ? '這台裝置已存一把金鑰：' + maskKey(k) : '這台裝置還沒存金鑰';
+    $('#keyChange').hidden = !k; $('#keyDel').hidden = !k;
+  }
   function setEngine(e) {
     if (e === 'chrome' && !HAS_TR) { toast('這台裝置沒有 Chrome 內建翻譯，只能用 Claude'); renderEngine(); return; }
     store('engine', e);
-    if (e === 'claude') loadSDK().catch(function () {});
+    if (e === 'claude') { loadSDK().catch(function () {}); if (!claudeKey()) askKey('要用 Claude 翻譯，請先貼上你自己的 Claude API 金鑰'); }
     else getTranslator(st.src);
     renderEngine(); renderChecks();
   }
   $('#engineBtn').addEventListener('click', function () {
-    if (!HAS_TR) { openSetup(); toast('這台裝置只能用 Claude 翻譯'); return; }
+    if (!HAS_TR) { if (claudeKey()) { openSetup(); toast('這台裝置只能用 Claude 翻譯'); } else askKey('這台裝置只能用 Claude 翻譯，請貼上你自己的 Claude API 金鑰'); return; }
     setEngine(engine() === 'claude' ? 'chrome' : 'claude');
     toast('改用' + (engine() === 'claude' ? ' Claude ' : ' Chrome 內建') + '翻譯');
-    if (engine() === 'claude' && !claudeKey()) openSetup();
   });
   Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) {
     r.addEventListener('change', function () { if (r.checked) setEngine(r.value); });
@@ -646,7 +656,11 @@
   var keyEl = $('#ckey'), modelEl = $('#cmodel');
   keyEl.value = claudeKey();
   modelEl.value = claudeModel();
-  keyEl.addEventListener('input', function () { store('ckey', keyEl.value.trim()); $('#keyMsg').textContent = ''; renderChecks(); updateStatus(); checkBrowser(); });
+  keyEl.addEventListener('input', function () { store('ckey', keyEl.value.trim()); client = null; $('#keyMsg').textContent = ''; renderKeySaved(); renderChecks(); updateStatus(); checkBrowser(); });
+  $('#keyChange').addEventListener('click', function () {
+    keyEl.value = ''; keyEl.type = 'password'; $('#keyShow').textContent = '顯示';
+    $('#keyMsg').textContent = '貼上新的金鑰，舊的會被換掉'; keyEl.focus();
+  });
   modelEl.addEventListener('change', function () { store('cmodel', modelEl.value); renderChecks(); updateStatus(); });
   $('#keyShow').addEventListener('click', function () { keyEl.type = keyEl.type === 'password' ? 'text' : 'password'; this.textContent = keyEl.type === 'password' ? '顯示' : '隱藏'; });
   $('#keyTest').addEventListener('click', function () {
@@ -658,7 +672,9 @@
       .catch(function (e) { msg.textContent = '✗ ' + claudeErrText(e).replace(/[（）]/g, ''); });
   });
   $('#keyDel').addEventListener('click', function () {
-    store('ckey', ''); keyEl.value = ''; client = null; $('#keyMsg').textContent = '已從這台裝置刪除金鑰'; renderChecks(); updateStatus(); checkBrowser();
+    if (!$('#keyDel').classList.contains('sure')) { $('#keyDel').classList.add('sure'); $('#keyDel').textContent = '再按一次確定刪除'; setTimeout(function () { $('#keyDel').classList.remove('sure'); $('#keyDel').textContent = '刪除金鑰'; }, 3000); return; }
+    $('#keyDel').classList.remove('sure'); $('#keyDel').textContent = '刪除金鑰';
+    store('ckey', ''); keyEl.value = ''; client = null; $('#keyMsg').textContent = '已從這台裝置刪除金鑰'; renderKeySaved(); renderChecks(); updateStatus(); checkBrowser();
   });
 
   var gEl = $('#glossary');
@@ -667,6 +683,7 @@
   gEl.addEventListener('input', function () { store('gloss', gEl.value); parseGloss(gEl.value); });
 
   /* ---------- 啟動 ---------- */
+  renderKeySaved();
   renderEngine();
   setSrc(st.src);
   restore();

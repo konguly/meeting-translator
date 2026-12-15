@@ -83,3 +83,5 @@ textarea{width:100%;font:inherit;font-size:15px;border:1px solid var(--line);bor
   footer .sp{display:none}
   .toBottom{bottom:120px}
 }
+button[hidden]{display:none!important}
+#keyDel.sure{background:#c0392b;color:#fff;border-color:#c0392b}

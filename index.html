@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=2">
+<link rel="stylesheet" href="app.css?v=3">
 </head>
 <body>
 <header id="top">
@@ -57,18 +57,21 @@
     <label class="eng"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
     <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude</b> <span class="note">手機、平板也能用。每句講完約一兩秒出中文。</span></label>
     <div id="claudeBox" class="claudeBox" hidden>
-      <label class="fld">Claude API 金鑰
-        <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"><button type="button" id="keyShow">顯示</button></span>
+      <p class="note"><b>每個人用自己的 API 金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到你的金鑰，費用也各自記在自己的帳戶。</p>
+      <label class="fld">你的 Claude API 金鑰
+        <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk-ant- 開頭的金鑰"><button type="button" id="keyShow">顯示</button></span>
       </label>
+      <p id="keySaved" class="note"></p>
       <label class="fld">模型
         <select id="cmodel">
           <option value="claude-haiku-5-5">Haiku 5.5（快、便宜，建議）</option>
           <option value="claude-sonnet-5-5">Sonnet 5.5（比較準、比較貴）</option>
         </select>
       </label>
-      <p class="btns"><button type="button" id="keyTest">測試金鑰</button><button type="button" id="keyDel">刪除金鑰</button></p>
+      <p class="btns"><button type="button" id="keyTest">測試金鑰</button><button type="button" id="keyChange">更換金鑰</button><button type="button" id="keyDel">刪除金鑰</button></p>
       <p id="keyMsg" class="note"></p>
-      <p class="note">金鑰只存在這台裝置的瀏覽器裡，翻譯時直接送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；估計一場一小時的會議，Haiku 大約幾塊台幣，Sonnet 大約幾十塊，實際以 Anthropic Console 的帳單為準。</p>
+      <p class="note">還沒有金鑰：用電腦或手機打開 Anthropic 的 Claude Console 網站，註冊並儲值後，到「API Keys」建立一把金鑰，複製後貼到上面，再按「測試金鑰」。</p>
+      <p class="note">翻譯時直接從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；估計一場一小時的會議，Haiku 大約幾塊台幣，Sonnet 大約幾十塊，實際以 Anthropic Console 的帳單為準。</p>
     </div>
     <h3>詞彙表</h3>
     <p class="note">人名、公司名、產品名翻錯時，在這裡寫固定譯法，一行一個，格式「原文 = 中文」。例如：<br>Tanaka = 田中<br>エムテック = M-Tech</p>
@@ -87,6 +90,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
