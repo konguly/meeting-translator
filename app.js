@@ -226,21 +226,39 @@
     else if (last >= 0) t = t.replace(META, '');
     return toTW(t.trim());
   }
-  function claudeTranslate(seg, text, onText) {
+  // 譯文裡日文假名太多，或幾乎是原文照抄，就不是中文譯文
+  function notZh(out, src) {
+    out = String(out || ''); src = String(src || '');
+    var kana = (out.match(/[\u3040-\u30ff]/g) || []).length;
+    var cjk = (out.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
+    if (cjk >= 4 && kana / cjk > 0.12) return true;
+    var latin = (out.match(/[A-Za-z]/g) || []).length;
+    if (latin > 20 && cjk * 4 < latin) return true; // 幾乎全是英文
+    var a = out.replace(/\s+/g, ''), b = src.replace(/\s+/g, '');
+    if (a.length >= 8 && b.length >= 8) {
+      for (var k = 0; k + 8 <= a.length; k += 2) {
+        var w = a.slice(k, k + 8);
+        if ((w.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length >= 6 && b.indexOf(w) >= 0) return true;
+      }
+    }
+    return false;
+  }
+  function claudeTranslate(seg, text, onText, strict) {
     return getClient().then(function (c) {
       var i = st.segs.indexOf(seg), ctx = [];
-      for (var j = i - 1; j >= 0 && ctx.length < 4; j--) {
+      for (var j = i - 1; !strict && j >= 0 && ctx.length < 4; j--) {
         var p = st.segs[j];
-        if (p.final && p.src && p.lang === seg.lang) ctx.unshift(p.src + (p.zh ? '\n→ ' + p.zh : ''));
+        if (p.final && p.src && p.lang === seg.lang && p.zh && !notZh(p.zh, p.src)) ctx.unshift(p.src + '\n→ ' + p.zh);
       }
       var user = (ctx.length ? '前面的內容（只供參考，不要翻）：\n' + ctx.join('\n') + '\n\n' : '') +
-        '請把下面這段翻成台灣慣用的繁體中文，只輸出譯文：\n' + applyGloss(text);
+        '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出中文譯文：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
+        (strict ? '\n\n注意：上一次你輸出了日文或照抄原文，這是錯的。這次輸出必須全部是繁體中文，不可以出現任何日文假名，也不可以照抄原文。' : '');
       var model = claudeModel();
       var params = {
         model: model,
         max_tokens: 2048,
         output_config: { effort: 'low' },
-        system: sysPrompt(seg.lang),
+        system: sysPrompt(seg.lang) + '\n無論原文是什麼語言，輸出一定是繁體中文。',
         messages: [{ role: 'user', content: user }]
       };
       var stream;
@@ -252,10 +270,17 @@
         stream = c.messages.stream(params);
       }
       var acc = '';
-      stream.on('text', function (d) { acc += d; if (onText) onText(applyGloss(fixZh(acc))); });
+      stream.on('text', function (d) {
+        acc += d;
+        var z = applyGloss(fixZh(acc));
+        if (onText && !notZh(z, text)) onText(z);
+      });
       return stream.finalMessage().then(function (m) {
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
-        return applyGloss(fixZh(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('')));
+        var z = applyGloss(fixZh(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('')));
+        if (!notZh(z, text)) return z;
+        if (!strict) return claudeTranslate(seg, text, onText, true);
+        var bad = new Error('not-zh'); bad.notZh = true; throw bad;
       });
     });
   }
@@ -264,6 +289,7 @@
     if (e && e.message === 'no-key') return '（請先按「設定與檢查」填 Claude API 金鑰）';
     if (e && e.message === 'sdk-load') return '（Claude 元件下載失敗，請檢查網路後重新整理）';
     if (e && e.refusal) return '（Claude 沒有翻這句）';
+    if (e && e.notZh) return '（這段沒翻成中文，請再說一次）';
     if (A) {
       if (e instanceof A.AuthenticationError) return '（Claude 金鑰不對，請到「設定與檢查」重新填）';
       if (e instanceof A.PermissionDeniedError) return '（這把金鑰沒有權限使用這個模型）';
