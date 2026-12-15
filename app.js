@@ -25,7 +25,6 @@
     rec: null,
     segs: [],
     cur: null,
-    cut: 0,
     nextId: 1,
     translators: {},   // lang -> Promise<Translator>
     trState: {},       // lang -> 'available' | 'downloadable' | 'downloading' | 'unavailable' | 'error' | '下載中 xx%'
@@ -175,80 +174,45 @@
   }
   function sysPrompt(lang) {
     var L = lang === 'ja' ? 'Japanese' : 'English';
-    var p = 'You are a live interpreter at a business meeting in Taiwan. You receive ' + L +
-      ' text from a speech-recognition transcript and translate it into natural Traditional Chinese as used in Taiwan (繁體中文，台灣用語). ' +
-      'The transcript may have recognition errors and no punctuation: infer the intended meaning and use Chinese punctuation. ' +
-      'Never answer in ' + L + ', never repeat the source text, never explain, never show alternatives or your reasoning. ' +
-      'Reply with exactly one line in this form and nothing else:\n<zh>中文翻譯</zh>';
+    var p = 'You are a live interpreter at a business meeting in Taiwan. The user message contains a ' + L +
+      ' passage from a speech-recognition transcript. Translate it into natural Traditional Chinese as used in Taiwan (繁體中文，台灣用語). ' +
+      'The transcript may have recognition errors and missing punctuation: infer the intended meaning and add Chinese punctuation. ' +
+      'Output only the Chinese translation of the passage marked to translate: no notes, no quotes, no romanization, and do not translate the earlier context.';
     if (gloss.length) {
       p += '\nAlways use these fixed translations:\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n');
     }
     return p;
   }
-  // 從模型的回覆裡取出 <zh>…</zh> 裡的譯文；還沒收到結尾時，先給已經收到的部分
-  function pickZh(t) {
-    t = String(t || '');
-    var a = t.lastIndexOf('<zh>');
-    if (a >= 0) { var b = t.indexOf('</zh>', a); return (b >= 0 ? t.slice(a + 4, b) : t.slice(a + 4)).trim(); }
-    var f = t.search(/final answer\s*[:：]/i);
-    if (f >= 0) return t.slice(f).replace(/^final answer\s*[:：]\s*/i, '').trim();
-    return t.indexOf('<') >= 0 ? '' : t.trim();
-  }
-  // 譯文裡平假名、片假名太多，代表沒翻成中文（模型把日文原樣吐回來）
-  function notChinese(zh, lang) {
-    if (!zh) return true;
-    var kana = (zh.match(/[\u3040-\u30ff]/g) || []).length;
-    var latin = (zh.match(/[A-Za-z]/g) || []).length;
-    var han = (zh.match(/[\u4e00-\u9fff]/g) || []).length;
-    if (lang === 'ja' && kana > Math.max(3, zh.length * 0.12)) return true;
-    if (latin > 40 && latin > han) return true; // 一大段英文（多半是模型在自言自語）
-    return false;
-  }
   function claudeTranslate(seg, text, onText) {
     return getClient().then(function (c) {
       var i = st.segs.indexOf(seg), ctx = [];
-      for (var j = i - 1; j >= 0 && ctx.length < 3; j--) {
+      for (var j = i - 1; j >= 0 && ctx.length < 4; j--) {
         var p = st.segs[j];
-        if (p.final && p.src && p.lang === seg.lang && p.zh && !notChinese(p.zh, p.lang)) ctx.unshift(p.src + '\n→ ' + p.zh);
+        if (p.final && p.src && p.lang === seg.lang) ctx.unshift(p.src + (p.zh ? '\n→ ' + p.zh : ''));
       }
+      var user = (ctx.length ? 'Earlier in the meeting (context only, do not translate):\n' + ctx.join('\n') + '\n\n' : '') +
+        'Translate this:\n' + applyGloss(text);
       var model = claudeModel();
-      function ask(strict) {
-        var user = (ctx.length ? 'Earlier in the meeting (context only, do not translate):\n' + ctx.join('\n') + '\n\n' : '') +
-          'Translate this into Traditional Chinese (繁體中文):\n' + applyGloss(text) +
-          (strict ? '\n\nYour last answer was not in Chinese. Answer only with <zh> followed by the Chinese translation and </zh>.' : '');
-        var params = {
-          model: model,
-          max_tokens: 2048,
-          output_config: { effort: 'low' },
-          system: sysPrompt(seg.lang),
-          messages: [{ role: 'user', content: user }]
-        };
-        var stream;
-        if (model === 'claude-sonnet-5-5') {
-          params.betas = ['server-side-fallback-2026-07-01'];
-          params.fallbacks = 'default';
-          stream = c.beta.messages.stream(params);
-        } else {
-          stream = c.messages.stream(params);
-        }
-        var acc = '';
-        stream.on('text', function (d) {
-          acc += d;
-          var z = pickZh(acc);
-          if (onText && z && !notChinese(z, seg.lang)) onText(applyGloss(z));
-        });
-        return stream.finalMessage().then(function (m) {
-          if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
-          var raw = m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');
-          return applyGloss(pickZh(raw));
-        });
+      var params = {
+        model: model,
+        max_tokens: 2048,
+        output_config: { effort: 'low' },
+        system: sysPrompt(seg.lang),
+        messages: [{ role: 'user', content: user }]
+      };
+      var stream;
+      if (model === 'claude-sonnet-5-5') {
+        params.betas = ['server-side-fallback-2026-07-01'];
+        params.fallbacks = 'default';
+        stream = c.beta.messages.stream(params);
+      } else {
+        stream = c.messages.stream(params);
       }
-      return ask(false).then(function (zh) {
-        if (!notChinese(zh, seg.lang)) return zh;
-        return ask(true).then(function (zh2) {
-          if (notChinese(zh2, seg.lang)) { var e = new Error('not-zh'); e.notZh = true; throw e; }
-          return zh2;
-        });
+      var acc = '';
+      stream.on('text', function (d) { acc += d; if (onText) onText(applyGloss(acc)); });
+      return stream.finalMessage().then(function (m) {
+        if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
+        return applyGloss(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('').trim());
       });
     });
   }
@@ -257,7 +221,6 @@
     if (e && e.message === 'no-key') return '（請先按「設定與檢查」填 Claude API 金鑰）';
     if (e && e.message === 'sdk-load') return '（Claude 元件下載失敗，請檢查網路後重新整理）';
     if (e && e.refusal) return '（Claude 沒有翻這句）';
-    if (e && e.notZh) return '（這句沒翻好，可能是辨識出來的原文太亂）';
     if (A) {
       if (e instanceof A.AuthenticationError) return '（Claude 金鑰不對，請到「設定與檢查」重新填）';
       if (e instanceof A.PermissionDeniedError) return '（這把金鑰沒有權限使用這個模型）';
@@ -282,23 +245,8 @@
       if (c.src.length < 30 || Date.now() - (c.lastAsk || c.t) < 5000) return null;
       c.lastAsk = Date.now();
     }
-    else {
-      if (Date.now() - (c.lastAsk || 0) < 1000) return null; // 講到一半最多每秒翻一次
-      c.lastAsk = Date.now();
-    }
     c.dirty = false;
     return { seg: c, text: c.src, final: false };
-  }
-  // 翻譯模型偶爾會卡住一直重複同幾個字，或吐出壞掉的字元，先清掉
-  function cleanZh(t) {
-    t = String(t || '').replace(/\uFFFD+/g, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
-    t = t.replace(/(.{1,8}?)\1{3,}/g, '$1');
-    return t.trim();
-  }
-  function looksBroken(src, zh) {
-    if (!zh) return true;
-    if (zh.length > src.length * 4 + 20) return true; // 譯文長得離譜
-    return false;
   }
   function pump() {
     while (inflight < maxInflight()) {
@@ -310,24 +258,17 @@
   function runJob(job) {
     inflight++;
     var seg = job.seg, eng = engine();
-    job.seq = seg.seq = (seg.seq || 0) + 1; // 舊的結果晚回來時不能蓋掉新的
     if (!job.final) seg.busy = true;
-    var ok = function () {
-      if (seg.done) return false;
-      if (job.final) return true;
-      return !seg.final && job.seq >= (seg.shown || 0);
-    };
+    var ok = function () { return job.final || !seg.final; };
     var p = eng === 'claude'
-      ? claudeTranslate(seg, job.text, function (partial) { if (ok()) { seg.shown = job.seq; seg.zh = cleanZh(partial); renderSeg(seg); } })
+      ? claudeTranslate(seg, job.text, function (partial) { if (ok() && !seg.done) { seg.zh = partial; renderSeg(seg); } })
       : chromeTranslate(seg.lang, job.text);
     p.then(function (zh) {
-      if (!ok()) return;
-      zh = cleanZh(zh);
-      if (!job.final && looksBroken(job.text, zh)) return; // 講到一半的怪結果就不顯示
-      seg.shown = job.seq;
-      seg.zh = zh; seg.zhFor = job.text; seg.err = '';
-      if (job.final) { seg.done = true; save(); }
-      renderSeg(seg);
+      if (ok()) {
+        seg.zh = zh; seg.zhFor = job.text; seg.err = '';
+        if (job.final) { seg.done = true; save(); }
+        renderSeg(seg);
+      }
     }).catch(function (e) {
       if (job.final) {
         seg.err = eng === 'claude' ? claudeErrText(e) : trErrText(seg.lang);
@@ -362,32 +303,7 @@
     st.segs.push(s);
     return s;
   }
-  // 正在講的這句放在下面固定高度的框裡；講完才放進上面的紀錄
-  var liveEl = $('#live'), liveRaf = 0, scrollRaf = 0, stickNext = false;
-  function layoutDock() {
-    var fh = $('#tools').offsetHeight;
-    liveEl.style.bottom = fh + 'px';
-    var lh = liveEl.hidden ? 0 : liveEl.offsetHeight;
-    logEl.style.paddingBottom = (fh + lh + 20) + 'px';
-    $('#toBottom').style.bottom = (fh + lh + 12) + 'px';
-  }
-  window.addEventListener('resize', layoutDock);
-  function renderLive() {
-    if (liveRaf) return;
-    liveRaf = requestAnimationFrame(function () {
-      liveRaf = 0;
-      var c = st.cur, show = st.running || !!(c && c.src);
-      if (liveEl.hidden === show) { liveEl.hidden = !show; layoutDock(); }
-      liveEl.querySelector('.lsrc span').textContent = c && c.src ? c.src : (st.running ? '（正在聽…）' : '');
-      liveEl.querySelector('.lzh span').textContent = c && c.src ? (c.zh || '…') : '';
-    });
-  }
-  function scrollEndSoon() {
-    if (scrollRaf) return;
-    scrollRaf = requestAnimationFrame(function () { scrollRaf = 0; scrollEnd(); });
-  }
   function renderSeg(s) {
-    if (!s.final) { renderLive(); return; }
     var stick = nearBottom();
     var empty = logEl.querySelector('.empty'); if (empty) empty.remove();
     if (!s.el) {
@@ -402,7 +318,7 @@
     if (s.err) { zh.textContent = s.err; zh.className = 'zh wait'; }
     else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); zh.className = 'zh'; }
     else { zh.textContent = '…'; zh.className = 'zh wait'; }
-    if (stick) scrollEndSoon();
+    if (stick) scrollEnd();
   }
   function showEmpty() {
     logEl.innerHTML = '<div class="empty">選好對方說的語言（日文或英文），按「🎤 開始」。<br>對方說話時，原文和中文會一句一句出現在這裡。</div>';
@@ -412,18 +328,16 @@
   function commitFinal(text) {
     text = (text || '').trim();
     if (text && text === lastFinal.text && Date.now() - lastFinal.at < 4000) { // iPhone 有時同一句會送兩次
-      if (st.cur && st.cur.src === text) { st.segs.splice(st.segs.indexOf(st.cur), 1); st.cur = null; renderLive(); }
+      if (st.cur && st.cur.src === text) { if (st.cur.el) st.cur.el.remove(); st.segs.splice(st.segs.indexOf(st.cur), 1); st.cur = null; }
       return;
     }
     if (text) lastFinal = { text: text, at: Date.now() };
     var s = st.cur;
     st.cur = null;
-    if (!text) { if (s) st.segs.splice(st.segs.indexOf(s), 1); renderLive(); return; }
+    if (!text) { if (s && s.el) { s.el.remove(); st.segs.splice(st.segs.indexOf(s), 1); } return; }
     if (!s) s = newSeg();
     s.src = text; s.final = true; s.dirty = false;
-    if (s.zhFor !== text) s.zh = ''; // 講到一半的譯文對不上完整的句子，不要先放上去
     renderSeg(s);
-    renderLive();
     finalsQ.push(s);
     pump();
   }
@@ -467,42 +381,8 @@
     }).catch(function () { st.asrLocal[lang] = 'none'; });
   }
 
-  // iPhone 常常一直講不停就不給「一句結束」，整段越來越長。
-  // 超過一定長度就把前面穩定的部分先切成一句，送去翻譯，下面只留後面還在講的部分。
-  function cutPoint(t, lang) {
-    var min = lang === 'ja' ? 12 : 60, m, best = -1, re;
-    re = lang === 'ja' ? /[。！？!?]/g : /[.!?](\s|$)/g;
-    while ((m = re.exec(t))) if (m.index + 1 >= min) best = m.index + 1;
-    if (best < 0 && lang === 'ja') {
-      // 先找句尾（ます、でした…），再找子句的結尾（ので、から…）；後面接「の、な」的不算
-      [/(ます|です|ました|でした|ません|ください|ございます|おります)/g, /(ですが|ますが|ので|けど|から|ため)/g].forEach(function (rx) {
-        if (best >= 0) return;
-        while ((m = rx.exec(t))) {
-          var at = m.index + m[0].length;
-          if (at >= min && 'のなとにをはが'.indexOf(t.charAt(at)) < 0) best = at;
-        }
-      });
-    }
-    if (best < 0) { re = lang === 'ja' ? /[、，,]/g : /[,;:](\s|$)/g; while ((m = re.exec(t))) if (m.index + 1 >= min) best = m.index + 1; }
-    if (best < 0 && lang !== 'ja') { var sp = t.lastIndexOf(' '); if (sp >= min) best = sp + 1; }
-    return best < 0 ? t.length : best;
-  }
-  function chunkLong(text, lang) {
-    if (text.length < st.cut) st.cut = text.length;
-    var rest = text.slice(st.cut);
-    var lim = lang === 'ja' ? 60 : 180, tail = lang === 'ja' ? 12 : 40;
-    while (rest.length > lim) {
-      var zone = rest.slice(0, rest.length - tail);
-      var pos = cutPoint(zone, lang);
-      commitFinal(rest.slice(0, pos));
-      st.cut += pos;
-      rest = rest.slice(pos);
-    }
-    return rest;
-  }
   function startRec() {
     var lang = st.src;
-    st.cut = 0;
     var r = new SR();
     r.lang = LANGS[lang].rec;
     r.continuous = true;
@@ -517,10 +397,10 @@
       var interim = '';
       for (var i = e.resultIndex; i < e.results.length; i++) {
         var res = e.results[i];
-        if (res.isFinal) { commitFinal(res[0].transcript.slice(st.cut)); st.cut = 0; }
+        if (res.isFinal) commitFinal(res[0].transcript);
         else interim += res[0].transcript;
       }
-      setInterim(chunkLong(interim, lang));
+      setInterim(interim);
       st.quickEnds = 0;
       r._gotResult = true;
     };
@@ -543,7 +423,6 @@
     r.onend = function () {
       if (st.rec !== r) return;
       flushInterim();
-      st.cut = 0;
       if (!st.running) return;
       // Chrome 常常自己停掉，這裡自動接上；短時間內一直停就放棄
       if (!r._gotResult && Date.now() - st.lastStart < 1500) st.quickEnds++; else st.quickEnds = 0;
@@ -561,7 +440,6 @@
     if (!SR) { toast('這個瀏覽器沒有語音辨識，請用電腦版 Chrome'); return; }
     st.running = true;
     st.quickEnds = 0;
-    renderLive();
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     var empty = logEl.querySelector('.empty'); if (empty) empty.remove();
     if (engine() === 'chrome') getTranslator(st.src);
@@ -575,7 +453,6 @@
     flushInterim();
     if (r) { try { r.stop(); } catch (e) {} }
     $('#mic').classList.remove('on'); $('#mic').textContent = '🎤 開始';
-    renderLive();
     if (st.wake) { try { st.wake.release(); } catch (e) {} st.wake = null; }
     if (msg) { setStatus(msg); toast(msg); } else updateStatus();
   }
@@ -674,7 +551,7 @@
   });
 
   var fs = parseInt(load('fs', '26'), 10) || 26;
-  function applyFs() { document.documentElement.style.setProperty('--fs', fs + 'px'); store('fs', String(fs)); if (typeof layoutDock === 'function') setTimeout(layoutDock, 0); }
+  function applyFs() { document.documentElement.style.setProperty('--fs', fs + 'px'); store('fs', String(fs)); }
   $('#fsUp').addEventListener('click', function () { fs = Math.min(64, fs + 3); applyFs(); });
   $('#fsDown').addEventListener('click', function () { fs = Math.max(14, fs - 3); applyFs(); });
   applyFs();
@@ -684,7 +561,7 @@
   document.body.classList.toggle('nosrc', !showSrc);
   $('#showSrc').addEventListener('change', function () {
     showSrc = this.checked; store('showSrc', showSrc ? '1' : '0');
-    document.body.classList.toggle('nosrc', !showSrc); layoutDock();
+    document.body.classList.toggle('nosrc', !showSrc);
   });
 
   function transcript() {
@@ -806,7 +683,6 @@
   gEl.addEventListener('input', function () { store('gloss', gEl.value); parseGloss(gEl.value); });
 
   /* ---------- 啟動 ---------- */
-  layoutDock();
   renderKeySaved();
   renderEngine();
   setSrc(st.src);
