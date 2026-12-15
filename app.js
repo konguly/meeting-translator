@@ -311,7 +311,6 @@
     var c = st.cur;
     if (!c || !c.dirty || !c.src || c.src === c.zhFor || c.busy) return null;
     if (engine() === 'claude') {
-      if (IS_IOS) return null; // iPhone 停頓就會送整句，不用講到一半先翻
       if (c.src.length < 30 || Date.now() - (c.lastAsk || c.t) < 5000) return null;
       c.lastAsk = Date.now();
     }
@@ -478,52 +477,6 @@
   }
   function flushInterim() { if (st.cur && st.cur.src) commitFinal(st.cur.src); else st.cur = null; }
 
-  /* ---------- iPhone 專用斷句 ----------
-     iPhone 的語音辨識很少給「這句講完了」，整段話會一直變長。
-     這裡把還沒翻的部分切出來：停頓 1.2 秒、或出現句號後又繼續講，就先把那段送去翻；
-     已經送過的不會再送。電腦版 Chrome 不走這裡。 */
-  var IOS_PAUSE = 1200, IOS_LONG = 70;
-  function iosFull(e) {
-    var t = '';
-    for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-    return t;
-  }
-  function iosRest(r, full) {
-    var done = r._done;
-    if (!done) return full;
-    if (full.indexOf(done) === 0) return full.slice(done.length);
-    // 辨識改了前面的字：照長度切，免得重送
-    return full.length > done.length ? full.slice(done.length) : '';
-  }
-  function iosCommit(r, full, upto) {
-    var rest = iosRest(r, full), part = rest.slice(0, upto).trim();
-    if (!part) return;
-    r._done = full.slice(0, full.length - rest.length + upto);
-    commitFinal(part);
-    r._lastCommit = Date.now();
-  }
-  function iosResult(r, e) {
-    var full = iosFull(e), last = e.results[e.results.length - 1];
-    r._full = full;
-    clearTimeout(r._pause);
-    if (last && last.isFinal) { iosCommit(r, full, iosRest(r, full).length); return; }
-    var rest = iosRest(r, full);
-    // 句號後面又有新的字：前面那句先送
-    var m = rest.match(/^[\s\S]*[。？！?!]/);
-    if (m && m[0].replace(/\s/g, '').length >= 6 && rest.slice(m[0].length).trim()) {
-      iosCommit(r, full, m[0].length); rest = iosRest(r, full);
-    } else if (rest.length >= IOS_LONG && Date.now() - (r._lastCommit || r._t0 || 0) > 4000) {
-      // 一直講不停：在最後一個逗號或空白切開
-      var cut = Math.max(rest.lastIndexOf('、'), rest.lastIndexOf('，'), rest.lastIndexOf(','), rest.lastIndexOf(' '));
-      iosCommit(r, full, cut >= 20 ? cut + 1 : rest.length); rest = iosRest(r, full);
-    }
-    setInterim(rest);
-    r._pause = setTimeout(function () {
-      if (st.rec !== r) return;
-      iosCommit(r, r._full, iosRest(r, r._full).length);
-    }, IOS_PAUSE);
-  }
-
   /* ---------- 存檔（重新整理也不會不見） ---------- */
   var saveTimer = null;
   function save() {
@@ -565,10 +518,8 @@
     if (local && 'processLocally' in r) r.processLocally = true;
     r._local = local;
 
-    r._done = ''; // iPhone：這次辨識已經送去翻譯的部分
     r.onresult = function (e) {
       if (st.rec !== r) return;
-      if (IS_IOS) { iosResult(r, e); st.quickEnds = 0; r._gotResult = true; return; }
       var interim = '';
       for (var i = e.resultIndex; i < e.results.length; i++) {
         var res = e.results[i];
@@ -597,8 +548,7 @@
     };
     r.onend = function () {
       if (st.rec !== r) return;
-      if (IS_IOS) { clearTimeout(r._pause); if (r._full) iosCommit(r, r._full, iosRest(r, r._full).length); st.cur = null; }
-      else flushInterim();
+      flushInterim();
       if (!st.running) return;
       // Chrome 常常自己停掉，這裡自動接上；短時間內一直停就放棄
       if (!r._gotResult && Date.now() - st.lastStart < 1500) st.quickEnds++; else st.quickEnds = 0;
@@ -607,7 +557,7 @@
     };
 
     st.rec = r;
-    st.lastStart = Date.now(); r._t0 = st.lastStart;
+    st.lastStart = Date.now();
     try { r.start(); } catch (e) { /* 已在進行中 */ }
     updateStatus();
   }
