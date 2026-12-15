@@ -9,6 +9,11 @@
   var LS = 'mt.';
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   var HAS_TR = typeof self.Translator !== 'undefined';
+  var IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var MODELS = {
+    'claude-haiku-5-5': 'Haiku 5.5（快、便宜）',
+    'claude-sonnet-5-5': 'Sonnet 5.5（比較準、比較貴）'
+  };
 
   function $(s) { return document.querySelector(s); }
   function store(k, v) { try { localStorage.setItem(LS + k, typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) {} }
@@ -61,7 +66,7 @@
       var m = line.split(/\s*[=＝]\s*/);
       if (m.length >= 2 && m[0].trim() && m[1].trim()) {
         var from = m[0].trim();
-        gloss.push({ re: new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), to: m.slice(1).join('=').trim() });
+        gloss.push({ from: from, re: new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), to: m.slice(1).join('=').trim() });
       }
     });
   }
@@ -123,7 +128,15 @@
     if (buf) out.push(buf);
     return out;
   }
-  function translateText(lang, text) {
+  /* ---------- 翻譯引擎：Chrome 內建 / Claude ---------- */
+  function engine() {
+    if (!HAS_TR) return 'claude';
+    return load('engine', 'chrome') === 'claude' ? 'claude' : 'chrome';
+  }
+  function claudeModel() { var m = load('cmodel', 'claude-haiku-5-5'); return MODELS[m] ? m : 'claude-haiku-5-5'; }
+  function claudeKey() { return (load('ckey', '') || '').trim(); }
+
+  function chromeTranslate(lang, text) {
     var src = applyGloss(text);
     return getTranslator(lang).then(function (tr) {
       var chunks = splitLong(src, 800);
@@ -133,31 +146,142 @@
     });
   }
 
-  // 一次只送一個翻譯：句子講完的優先；講到一半的每 0.5 秒最多翻一次
-  var finalsQ = [], busy = false;
-  function pump() {
-    if (busy) return;
-    var job = null;
-    if (finalsQ.length) {
-      var s = finalsQ.shift();
-      job = { seg: s, text: s.src, final: true };
-    } else if (st.cur && st.cur.dirty && st.cur.src && st.cur.src !== st.cur.zhFor) {
-      st.cur.dirty = false;
-      job = { seg: st.cur, text: st.cur.src, final: false };
+  // Claude 官方 SDK（vendor/anthropic-sdk.js，用到 Claude 時才下載）
+  var sdkP = null, client = null, clientKey = '';
+  function loadSDK() {
+    if (window.AnthropicSDK) return Promise.resolve(window.AnthropicSDK);
+    if (sdkP) return sdkP;
+    sdkP = new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.src = 'vendor/anthropic-sdk.js?v=1';
+      sc.onload = function () { window.AnthropicSDK ? res(window.AnthropicSDK) : rej(new Error('sdk-load')); };
+      sc.onerror = function () { sdkP = null; rej(new Error('sdk-load')); };
+      document.head.appendChild(sc);
+    });
+    return sdkP;
+  }
+  function getClient() {
+    var key = claudeKey();
+    if (!key) return Promise.reject(new Error('no-key'));
+    return loadSDK().then(function (A) {
+      if (!client || clientKey !== key) {
+        // 金鑰只存在這台裝置的瀏覽器裡，直接從瀏覽器呼叫 Claude
+        client = new A({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 1 });
+        clientKey = key;
+      }
+      return client;
+    });
+  }
+  function sysPrompt(lang) {
+    var L = lang === 'ja' ? 'Japanese' : 'English';
+    var p = 'You are a live interpreter at a business meeting in Taiwan. The user message contains a ' + L +
+      ' passage from a speech-recognition transcript. Translate it into natural Traditional Chinese as used in Taiwan (繁體中文，台灣用語). ' +
+      'The transcript may have recognition errors and missing punctuation: infer the intended meaning and add Chinese punctuation. ' +
+      'Output only the Chinese translation of the passage marked to translate: no notes, no quotes, no romanization, and do not translate the earlier context.';
+    if (gloss.length) {
+      p += '\nAlways use these fixed translations:\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n');
     }
-    if (!job) return;
-    busy = true;
-    translateText(job.seg.lang, job.text).then(function (zh) {
-      if (job.final || !job.seg.final) {
-        job.seg.zh = zh; job.seg.zhFor = job.text;
-        if (job.final) { job.seg.done = true; save(); }
-        renderSeg(job.seg);
+    return p;
+  }
+  function claudeTranslate(seg, text, onText) {
+    return getClient().then(function (c) {
+      var i = st.segs.indexOf(seg), ctx = [];
+      for (var j = i - 1; j >= 0 && ctx.length < 4; j--) {
+        var p = st.segs[j];
+        if (p.final && p.src && p.lang === seg.lang) ctx.unshift(p.src + (p.zh ? '\n→ ' + p.zh : ''));
+      }
+      var user = (ctx.length ? 'Earlier in the meeting (context only, do not translate):\n' + ctx.join('\n') + '\n\n' : '') +
+        'Translate this:\n' + applyGloss(text);
+      var model = claudeModel();
+      var params = {
+        model: model,
+        max_tokens: 2048,
+        output_config: { effort: 'low' },
+        system: sysPrompt(seg.lang),
+        messages: [{ role: 'user', content: user }]
+      };
+      var stream;
+      if (model === 'claude-sonnet-5-5') {
+        params.betas = ['server-side-fallback-2026-07-01'];
+        params.fallbacks = 'default';
+        stream = c.beta.messages.stream(params);
+      } else {
+        stream = c.messages.stream(params);
+      }
+      var acc = '';
+      stream.on('text', function (d) { acc += d; if (onText) onText(applyGloss(acc)); });
+      return stream.finalMessage().then(function (m) {
+        if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
+        return applyGloss(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('').trim());
+      });
+    });
+  }
+  function claudeErrText(e) {
+    var A = window.AnthropicSDK;
+    if (e && e.message === 'no-key') return '（請先按「設定與檢查」填 Claude API 金鑰）';
+    if (e && e.message === 'sdk-load') return '（Claude 元件下載失敗，請檢查網路後重新整理）';
+    if (e && e.refusal) return '（Claude 沒有翻這句）';
+    if (A) {
+      if (e instanceof A.AuthenticationError) return '（Claude 金鑰不對，請到「設定與檢查」重新填）';
+      if (e instanceof A.PermissionDeniedError) return '（這把金鑰沒有權限使用這個模型）';
+      if (e instanceof A.RateLimitError) return '（Claude 一時太忙，這句沒翻到）';
+      if (e instanceof A.PaymentRequiredError) return '（Anthropic 帳戶額度不足，請到 Console 加值）';
+      if (e instanceof A.BadRequestError) return /credit/i.test(e.message || '') ? '（Anthropic 帳戶額度不足，請到 Console 加值）' : '（Claude 不接受這個請求）';
+      if (e instanceof A.APIConnectionError) return '（連不上 Claude，請檢查網路）';
+      if (e instanceof A.APIError) return '（Claude 暫時有問題，這句沒翻到）';
+    }
+    return '（翻譯失敗）';
+  }
+
+  // 排隊翻譯。Chrome 內建：一次一句，講到一半每 0.5 秒重翻。
+  // Claude：最多同時 3 句；講到一半不重翻（省錢），只有一直講不停時每 5 秒先翻一次。
+  var finalsQ = [], inflight = 0;
+  function maxInflight() { return engine() === 'claude' ? 3 : 1; }
+  function nextJob() {
+    if (finalsQ.length) { var s = finalsQ.shift(); return { seg: s, text: s.src, final: true }; }
+    var c = st.cur;
+    if (!c || !c.dirty || !c.src || c.src === c.zhFor || c.busy) return null;
+    if (engine() === 'claude') {
+      if (c.src.length < 30 || Date.now() - (c.lastAsk || c.t) < 5000) return null;
+      c.lastAsk = Date.now();
+    }
+    c.dirty = false;
+    return { seg: c, text: c.src, final: false };
+  }
+  function pump() {
+    while (inflight < maxInflight()) {
+      var job = nextJob();
+      if (!job) return;
+      runJob(job);
+    }
+  }
+  function runJob(job) {
+    inflight++;
+    var seg = job.seg, eng = engine();
+    if (!job.final) seg.busy = true;
+    var ok = function () { return job.final || !seg.final; };
+    var p = eng === 'claude'
+      ? claudeTranslate(seg, job.text, function (partial) { if (ok() && !seg.done) { seg.zh = partial; renderSeg(seg); } })
+      : chromeTranslate(seg.lang, job.text);
+    p.then(function (zh) {
+      if (ok()) {
+        seg.zh = zh; seg.zhFor = job.text; seg.err = '';
+        if (job.final) { seg.done = true; save(); }
+        renderSeg(seg);
       }
     }).catch(function (e) {
-      if (job.final) { job.seg.zh = ''; job.seg.err = trErrText(job.seg.lang); job.seg.done = true; renderSeg(job.seg); }
-    }).then(function () { busy = false; pump(); });
+      if (job.final) {
+        seg.err = eng === 'claude' ? claudeErrText(e) : trErrText(seg.lang);
+        seg.done = true; renderSeg(seg);
+        if (eng === 'claude' && window.AnthropicSDK && e instanceof window.AnthropicSDK.AuthenticationError) toast('Claude 金鑰不對');
+      }
+    }).then(function () {
+      inflight--;
+      if (!job.final) seg.busy = false;
+      pump();
+    });
   }
-  setInterval(function () { if (st.cur && st.cur.dirty) pump(); }, 500);
+  setInterval(pump, 500);
 
   function trErrText(lang) {
     if (!HAS_TR) return '（這個瀏覽器沒有內建翻譯）';
@@ -200,8 +324,14 @@
     logEl.innerHTML = '<div class="empty">選好對方說的語言（日文或英文），按「🎤 開始」。<br>對方說話時，原文和中文會一句一句出現在這裡。</div>';
   }
 
+  var lastFinal = { text: '', at: 0 };
   function commitFinal(text) {
     text = (text || '').trim();
+    if (text && text === lastFinal.text && Date.now() - lastFinal.at < 4000) { // iPhone 有時同一句會送兩次
+      if (st.cur && st.cur.src === text) { if (st.cur.el) st.cur.el.remove(); st.segs.splice(st.segs.indexOf(st.cur), 1); st.cur = null; }
+      return;
+    }
+    if (text) lastFinal = { text: text, at: Date.now() };
     var s = st.cur;
     st.cur = null;
     if (!text) { if (s && s.el) { s.el.remove(); st.segs.splice(st.segs.indexOf(s), 1); } return; }
@@ -272,14 +402,20 @@
       }
       setInterim(interim);
       st.quickEnds = 0;
+      r._gotResult = true;
     };
     r.onerror = function (e) {
       if (st.rec !== r) return;
       var err = e.error;
       if (err === 'no-speech' || err === 'aborted') return;
       if (err === 'service-not-allowed' && r._local) { st.asrLocal[lang] = 'downloadable'; return; } // 本機不行就改用雲端，onend 會重開
-      if (err === 'not-allowed' || err === 'service-not-allowed') { stopAll('麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許，再按開始。'); return; }
-      if (err === 'audio-capture') { stopAll('找不到麥克風。請確認麥克風有接好，Windows 的麥克風權限有開。'); return; }
+      if (err === 'not-allowed' || err === 'service-not-allowed') {
+        stopAll(IS_IOS
+          ? '麥克風或語音辨識被擋住了。請重新整理後再按開始，跳出詢問時按「允許」。若沒有詢問，到 iPhone「設定」的 Safari 設定把「麥克風」改成允許，並確認 Siri 或「聽寫」有開啟。'
+          : '麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許，再按開始。');
+        return;
+      }
+      if (err === 'audio-capture') { stopAll(IS_IOS ? '拿不到麥克風。請確認沒有其他 App 正在用麥克風（例如通話或錄音）。' : '找不到麥克風。請確認麥克風有接好，Windows 的麥克風權限有開。'); return; }
       if (err === 'network') { setStatus('語音辨識連不上網路，正在重試…'); return; }
       if (err === 'language-not-supported') { stopAll('這台電腦的 Chrome 不支援' + LANGS[lang].label + '語音辨識。'); return; }
       setStatus('語音辨識出了點問題（' + err + '），正在重試…');
@@ -289,9 +425,9 @@
       flushInterim();
       if (!st.running) return;
       // Chrome 常常自己停掉，這裡自動接上；短時間內一直停就放棄
-      if (Date.now() - st.lastStart < 1500) st.quickEnds++; else st.quickEnds = 0;
-      if (st.quickEnds > 6) { stopAll('語音辨識一直中斷，請檢查網路和麥克風後再按開始。'); return; }
-      setTimeout(function () { if (st.running && st.rec === r) startRec(); }, st.quickEnds ? 400 : 100);
+      if (!r._gotResult && Date.now() - st.lastStart < 1500) st.quickEnds++; else st.quickEnds = 0;
+      if (st.quickEnds > 10) { stopAll('語音辨識一直中斷，請檢查網路和麥克風後再按開始。'); return; }
+      setTimeout(function () { if (st.running && st.rec === r) startRec(); }, st.quickEnds ? 500 : 50);
     };
 
     st.rec = r;
@@ -306,7 +442,8 @@
     st.quickEnds = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     var empty = logEl.querySelector('.empty'); if (empty) empty.remove();
-    if (HAS_TR) getTranslator(st.src);
+    if (engine() === 'chrome') getTranslator(st.src);
+    else { loadSDK().catch(function () {}); if (!claudeKey()) toast('還沒填 Claude API 金鑰，請到「設定與檢查」填'); }
     checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
     keepAwake();
   }
@@ -335,7 +472,7 @@
   /* ---------- 狀態顯示 ---------- */
   function trLabel(lang) {
     var s = st.trState[lang];
-    if (!HAS_TR) return ['bad', '不支援（需要電腦版 Chrome 138 以上）'];
+    if (!HAS_TR) return ['bad', '這台裝置沒有（手機、平板請用 Claude 翻譯）'];
     if (s === 'available') return ['ok', '已就緒' + (st.target[lang] === 'zh' ? '（只能翻成簡體中文）' : '')];
     if (s === 'downloadable') return ['mid', '還沒下載，請按下面的「下載翻譯模型」'];
     if (s === 'downloading') return ['mid', '下載中'];
@@ -350,7 +487,8 @@
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
     if (a === 'downloading') return ['mid', 'Google 雲端（本機辨識下載中）'];
-    return ['mid', 'Google 雲端（需要網路）'];
+    if (IS_IOS) return ['ok', 'Apple 的語音辨識（需要網路；停頓時會自己停，網頁會自動接上）'];
+    return ['mid', '雲端辨識（需要網路）'];
   }
   function renderChecks() {
     var html = '';
@@ -359,11 +497,14 @@
       var a = asrLabel(l); html += li(a[0], LANGS[l].label + '語音辨識：' + a[1]);
     });
     ['ja', 'en'].forEach(function (l) {
-      var t = trLabel(l); html += li(t[0], LANGS[l].label + ' → 中文翻譯：' + t[1]);
+      var t = trLabel(l); html += li(t[0], 'Chrome 內建 ' + LANGS[l].label + ' → 中文：' + t[1]);
     });
+    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰'));
+    html += li('ok', '現在用：' + (engine() === 'claude' ? 'Claude 翻譯' : 'Chrome 內建翻譯'));
     $('#checks').innerHTML = html;
     var need = HAS_TR && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable' || st.trState.ja === 'error' || st.trState.en === 'error');
-    $('#prepTr').disabled = !HAS_TR || !need;
+    $('#prepTr').hidden = !HAS_TR;
+    $('#prepTr').disabled = !need;
     $('#prepTr').textContent = need ? '下載翻譯模型（日、英）' : '翻譯模型已處理';
     var asrNeed = SR && typeof SR.install === 'function' && (st.asrLocal.ja === 'downloadable' || st.asrLocal.en === 'downloadable');
     $('#prepAsr').hidden = !asrNeed;
@@ -377,15 +518,15 @@
     var parts = [];
     if (st.running) parts.push('正在聽' + L + (st.rec && st.rec._local ? '（本機辨識）' : ''));
     else parts.push('對方說' + L + '，按開始');
-    parts.push('翻譯：' + (t[0] === 'ok' ? '就緒' : t[1]));
+    if (engine() === 'claude') parts.push('翻譯：Claude ' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? '' : '（還沒填金鑰）'));
+    else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]));
     setStatus(parts.join(' ｜ '));
   }
   function checkBrowser() {
-    var msgs = [];
-    if (!SR) msgs.push('這個瀏覽器沒有語音辨識功能。');
-    if (!HAS_TR) msgs.push('這個瀏覽器沒有內建翻譯功能（Translator API）。');
-    if (msgs.length) {
-      banner(esc(msgs.join('')) + '<br>請用 <b>Windows 或 Mac 電腦上的 Chrome（138 版以上）</b>打開這個網頁。手機、平板目前都不支援。');
+    if (!SR) {
+      banner('這個瀏覽器沒有語音辨識功能。請用電腦版 Chrome、Android 的 Chrome，或 iPhone 的 Safari（iOS 14.5 以上）打開。');
+    } else if (engine() === 'claude' && !claudeKey()) {
+      banner((HAS_TR ? '' : '這台裝置沒有 Chrome 內建翻譯，所以用 Claude 翻譯。') + '請先按下方「設定與檢查」，填入你的 Claude API 金鑰。');
     } else banner('');
   }
 
@@ -395,7 +536,7 @@
     var changed = lang !== st.src;
     st.src = lang; store('src', lang);
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
-    if (HAS_TR && fromUser && st.trState[lang] !== 'unavailable') getTranslator(lang);
+    if (HAS_TR && fromUser && engine() === 'chrome' && st.trState[lang] !== 'unavailable') getTranslator(lang);
     if (changed && st.running) restartRec();
     updateStatus();
   }
@@ -453,11 +594,12 @@
     store('log', []); showEmpty(); toast('已清除');
   });
 
-  $('#setupBtn').addEventListener('click', function () {
+  function openSetup() {
     $('#setup').hidden = false;
     Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en')]).then(renderChecks);
     renderChecks();
-  });
+  }
+  $('#setupBtn').addEventListener('click', openSetup);
   $('#setupClose').addEventListener('click', function () { $('#setup').hidden = true; });
   $('#setup').addEventListener('click', function (e) { if (e.target === this) this.hidden = true; });
   $('#prepTr').addEventListener('click', function () {
@@ -476,18 +618,61 @@
     });
   });
 
+  /* ---------- 翻譯引擎切換 ---------- */
+  function renderEngine() {
+    var e = engine();
+    $('#engineBtn').textContent = '翻譯：' + (e === 'claude' ? 'Claude' : 'Chrome 內建');
+    Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = !HAS_TR && r.value === 'chrome'; });
+    $('#engChromeNote').textContent = HAS_TR ? '免費，在這台電腦上翻，講到一半就會先翻。' : '這台裝置沒有，只有電腦版 Chrome 138 以上才有。';
+    $('#claudeBox').hidden = e !== 'claude';
+    updateStatus(); checkBrowser();
+  }
+  function setEngine(e) {
+    if (e === 'chrome' && !HAS_TR) { toast('這台裝置沒有 Chrome 內建翻譯，只能用 Claude'); renderEngine(); return; }
+    store('engine', e);
+    if (e === 'claude') loadSDK().catch(function () {});
+    else getTranslator(st.src);
+    renderEngine(); renderChecks();
+  }
+  $('#engineBtn').addEventListener('click', function () {
+    if (!HAS_TR) { openSetup(); toast('這台裝置只能用 Claude 翻譯'); return; }
+    setEngine(engine() === 'claude' ? 'chrome' : 'claude');
+    toast('改用' + (engine() === 'claude' ? ' Claude ' : ' Chrome 內建') + '翻譯');
+    if (engine() === 'claude' && !claudeKey()) openSetup();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) {
+    r.addEventListener('change', function () { if (r.checked) setEngine(r.value); });
+  });
+  var keyEl = $('#ckey'), modelEl = $('#cmodel');
+  keyEl.value = claudeKey();
+  modelEl.value = claudeModel();
+  keyEl.addEventListener('input', function () { store('ckey', keyEl.value.trim()); $('#keyMsg').textContent = ''; renderChecks(); updateStatus(); checkBrowser(); });
+  modelEl.addEventListener('change', function () { store('cmodel', modelEl.value); renderChecks(); updateStatus(); });
+  $('#keyShow').addEventListener('click', function () { keyEl.type = keyEl.type === 'password' ? 'text' : 'password'; this.textContent = keyEl.type === 'password' ? '顯示' : '隱藏'; });
+  $('#keyTest').addEventListener('click', function () {
+    var msg = $('#keyMsg');
+    if (!claudeKey()) { msg.textContent = '請先貼上金鑰'; return; }
+    msg.textContent = '測試中…';
+    var fake = { lang: 'en', src: 'Nice to meet you.', final: true };
+    claudeTranslate(fake, 'Nice to meet you.').then(function (zh) { msg.textContent = '✓ 金鑰可以用：「Nice to meet you.」→「' + zh + '」'; })
+      .catch(function (e) { msg.textContent = '✗ ' + claudeErrText(e).replace(/[（）]/g, ''); });
+  });
+  $('#keyDel').addEventListener('click', function () {
+    store('ckey', ''); keyEl.value = ''; client = null; $('#keyMsg').textContent = '已從這台裝置刪除金鑰'; renderChecks(); updateStatus(); checkBrowser();
+  });
+
   var gEl = $('#glossary');
   gEl.value = load('gloss', '');
   parseGloss(gEl.value);
   gEl.addEventListener('input', function () { store('gloss', gEl.value); parseGloss(gEl.value); });
 
   /* ---------- 啟動 ---------- */
-  checkBrowser();
+  renderEngine();
   setSrc(st.src);
   restore();
   Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en')]).then(function () {
     renderChecks(); updateStatus();
-    if (HAS_TR && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable')) {
+    if (engine() === 'chrome' && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable')) {
       banner('第一次使用要先下載翻譯模型（幾 GB，只要下載一次）。請按下方「設定與檢查」→「下載翻譯模型」，或直接按「🎤 開始」也會開始下載。');
     }
   });
