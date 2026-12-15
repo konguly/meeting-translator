@@ -562,7 +562,100 @@
     updateStatus();
   }
 
+  /* ---------- iPhone 鍵盤聽寫（v19 試用） ---------- */
+  // 用 iOS 鍵盤的 🎤 聽寫把字打進框裡，網頁只看框裡新出現的字，停頓或句尾就送去翻
+  function inMode() { return IS_IOS && load('inmode', 'sr') === 'kb' ? 'kb' : 'sr'; }
+  var dictBox = $('#dictBox');
+  var dk = { sent: 0, last: '', idle: null, trim: null };
+  var SENT_END = /[。．！？!?]|\.(?=\s)/g;
+  function dkCommitTo(v, end) {
+    var piece = v.slice(dk.sent, end).trim();
+    dk.sent = end;
+    if (piece) { setInterim(piece); commitFinal(piece); }
+  }
+  function dkShow(v) {
+    var pend = v.slice(dk.sent).trim();
+    if (pend) setInterim(pend);
+    else if (st.cur && !st.cur.final) { removeSeg(st.cur); st.cur = null; }
+  }
+  function dkOnInput() {
+    var v = dictBox.value, old = dk.last;
+    if (v !== old) {
+      // 找出這次改了哪一段：聽寫常回頭改剛剛的字
+      var p = 0, n = Math.min(v.length, old.length);
+      while (p < n && v.charCodeAt(p) === old.charCodeAt(p)) p++;
+      var sfx = 0;
+      while (sfx < n - p && v.charCodeAt(v.length - 1 - sfx) === old.charCodeAt(old.length - 1 - sfx)) sfx++;
+      var oldEnd = old.length - sfx, newEnd = v.length - sfx;
+      if (p >= dk.sent) { /* 改的是還沒送的字 */ }
+      else if (oldEnd <= dk.sent) dk.sent += newEnd - oldEnd;             // 改的是已經送出去的字：只對齊位置，不重送
+      else if (p < dk.sent) dk.sent = p + Math.min(dk.sent - p, newEnd - p); // 跨過送出的界線：保守對齊
+      if (dk.sent < 0) dk.sent = 0;
+      if (dk.sent > v.length) dk.sent = v.length;
+      dk.last = v;
+    }
+    // 句尾後面已經開始講下一句，前一句就不太會再改，先送
+    var pend = v.slice(dk.sent), m, cut = -1;
+    SENT_END.lastIndex = 0;
+    while ((m = SENT_END.exec(pend))) { if (pend.slice(m.index + 1).trim()) cut = m.index + 1; }
+    if (cut > 0) dkCommitTo(v, dk.sent + cut);
+    // 一直沒有句號、又很長：在逗號或空格切
+    pend = v.slice(dk.sent);
+    if (pend.length > 90) {
+      var c = Math.max(pend.lastIndexOf('、', 80), pend.lastIndexOf('，', 80), pend.lastIndexOf(',', 80), pend.lastIndexOf(' ', 80));
+      dkCommitTo(v, dk.sent + (c > 20 ? c + 1 : 80));
+    }
+    dkShow(v);
+    clearTimeout(dk.idle); clearTimeout(dk.trim);
+    dk.idle = setTimeout(function () {             // 停 1.5 秒沒新字：整段送出
+      if (!st.running) return;
+      var v2 = dictBox.value;
+      if (v2.length > dk.sent) dkCommitTo(v2, v2.length);
+      dk.trim = setTimeout(function () {           // 很久沒新字、框太長：清掉已送的字
+        if (dictBox.value.length > 600 && dk.sent >= dictBox.value.length) { dictBox.value = ''; dk.sent = 0; dk.last = ''; }
+      }, 4000);
+    }, 1500);
+    st.quickEnds = 0;
+  }
+  dictBox.addEventListener('input', dkOnInput);
+  dictBox.addEventListener('compositionend', dkOnInput);
+  function dkFit() {                                // 鍵盤打開時，把畫面縮到鍵盤上面
+    var vv = window.visualViewport;
+    if (!document.body.classList.contains('kb') || !vv) { document.body.style.height = ''; return; }
+    document.body.style.height = Math.round(vv.height) + 'px';
+    window.scrollTo(0, 0);
+  }
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', dkFit); window.visualViewport.addEventListener('scroll', dkFit); }
+  dictBox.addEventListener('focus', function () { if (st.running) { document.body.classList.add('kb'); setTimeout(dkFit, 300); } });
+  dictBox.addEventListener('blur', function () { document.body.classList.remove('kb'); dkFit(); layoutSplit(); });
+  function startDict() {
+    st.running = true; st.kbOn = true;
+    $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
+    clearEmpty();
+    dictBox.value = ''; dk.sent = 0; dk.last = '';
+    $('#dictBar').hidden = false;
+    if (engine() === 'chrome') getTranslator(st.src);
+    else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
+    dictBox.focus();
+    setStatus('按鍵盤上的 🎤 開始聽寫' + (st.src === 'ja' ? '（鍵盤要先切到日文）' : '（鍵盤要先切到英文）'));
+    keepAwake();
+  }
+  function stopDict(msg) {
+    st.running = false; st.kbOn = false;
+    clearTimeout(dk.idle); clearTimeout(dk.trim);
+    var v = dictBox.value;
+    if (v.length > dk.sent) dkCommitTo(v, v.length);
+    flushInterim();
+    dictBox.blur();
+    $('#dictBar').hidden = true;
+    dictBox.value = ''; dk.sent = 0; dk.last = '';
+    $('#mic').classList.remove('on'); $('#mic').textContent = '🎤 開始';
+    if (st.wake) { try { st.wake.release(); } catch (e) {} st.wake = null; }
+    if (msg) { setStatus(msg); toast(msg); } else updateStatus();
+  }
+
   function startAll() {
+    if (inMode() === 'kb') { startDict(); return; }
     if (!SR) { toast('這個瀏覽器沒有語音辨識，請用電腦版 Chrome'); return; }
     st.running = true;
     st.quickEnds = 0;
@@ -574,6 +667,7 @@
     keepAwake();
   }
   function stopAll(msg) {
+    if (st.kbOn) { stopDict(msg); return; }
     st.running = false;
     var r = st.rec; st.rec = null;
     flushInterim();
@@ -583,6 +677,7 @@
     if (msg) { setStatus(msg); toast(msg); } else updateStatus();
   }
   function restartRec() {
+    if (st.kbOn) { setStatus('按鍵盤上的 🎤 開始聽寫' + (st.src === 'ja' ? '（鍵盤要先切到日文）' : '（鍵盤要先切到英文）')); return; }
     var r = st.rec; st.rec = null;
     flushInterim();
     if (r) { try { r.abort(); } catch (e) {} }
@@ -642,7 +737,8 @@
     var L = LANGS[st.src].label;
     var t = trLabel(st.src);
     var parts = [];
-    if (st.running) parts.push('正在聽' + L + (st.rec && st.rec._local ? '（本機辨識）' : ''));
+    if (st.running && st.kbOn) parts.push('鍵盤聽寫中（' + L + '）');
+    else if (st.running) parts.push('正在聽' + L + (st.rec && st.rec._local ? '（本機辨識）' : ''));
     else parts.push('對方說' + L + '，按開始');
     if (engine() === 'claude') parts.push('翻譯：Claude ' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? '' : '（還沒填金鑰）'));
     else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]));
@@ -809,6 +905,18 @@
   gEl.value = load('gloss', '');
   parseGloss(gEl.value);
   gEl.addEventListener('input', function () { store('gloss', gEl.value); parseGloss(gEl.value); });
+
+  $('#inputBox').hidden = !IS_IOS;
+  Array.prototype.forEach.call(document.querySelectorAll('input[name=inmode]'), function (r) {
+    r.checked = r.value === inMode();
+    r.addEventListener('change', function () {
+      if (!r.checked) return;
+      if (st.running) stopAll();
+      store('inmode', r.value);
+      toast(r.value === 'kb' ? '改用鍵盤聽寫：按開始後，再按鍵盤上的 🎤' : '改用網頁語音辨識');
+      updateStatus();
+    });
+  });
 
   /* ---------- 啟動 ---------- */
   layoutSplit();
