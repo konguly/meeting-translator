@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=19">
+<link rel="stylesheet" href="app.css?v=20">
 </head>
 <body>
 <header id="top">
@@ -28,7 +28,8 @@
 <div id="banner" class="banner" hidden></div>
 
 <div id="dictBar" class="dictBar" hidden>
-  <textarea id="dictBox" rows="2" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="點這裡打開鍵盤，再按鍵盤上的 🎤 開始聽寫"></textarea>
+  <textarea id="dictBox" rows="1" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="聽寫框"></textarea>
+  <span class="dictTip">🎤 聽寫中（鍵盤收起來時，點這裡再打開）</span>
 </div>
 
 <main id="log" class="split">
@@ -103,6 +104,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>

@@ -115,3 +115,9 @@ button[hidden]{display:none!important}
 .dictBar textarea{font-size:16px;line-height:1.4;padding:8px 10px;resize:none;height:3.4em;border:2px solid var(--orange);background:var(--card)}
 body.kb footer,body.kb .toBottom{display:none!important}
 body.kb main{padding-bottom:8px!important}
+/* v20 鍵盤聽寫時只看中文 */
+body.dictmode .srcPane,body.dictmode .divider,body.dictmode .title{display:none!important}
+body.dictmode .zhPane{flex:1 1 auto!important}
+.dictBar{position:relative}
+.dictBar textarea{height:2.4em;color:transparent;-webkit-text-fill-color:transparent;caret-color:transparent;border-width:1px}
+.dictTip{position:absolute;left:22px;top:50%;margin-top:3px;transform:translateY(-50%);font-size:14px;color:var(--muted);pointer-events:none;white-space:nowrap;overflow:hidden;max-width:calc(100% - 44px)}

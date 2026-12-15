@@ -622,8 +622,10 @@
   function dkFit() {                                // 鍵盤打開時，把畫面縮到鍵盤上面
     var vv = window.visualViewport;
     if (!document.body.classList.contains('kb') || !vv) { document.body.style.height = ''; return; }
+    var end = atEnd(zhPane);
     document.body.style.height = Math.round(vv.height) + 'px';
     window.scrollTo(0, 0);
+    if (end) zhPane.scrollTop = zhPane.scrollHeight;
   }
   if (window.visualViewport) { window.visualViewport.addEventListener('resize', dkFit); window.visualViewport.addEventListener('scroll', dkFit); }
   dictBox.addEventListener('focus', function () { if (st.running) { document.body.classList.add('kb'); setTimeout(dkFit, 300); } });
@@ -634,6 +636,7 @@
     clearEmpty();
     dictBox.value = ''; dk.sent = 0; dk.last = '';
     $('#dictBar').hidden = false;
+    document.body.classList.add('dictmode');
     if (engine() === 'chrome') getTranslator(st.src);
     else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
     dictBox.focus();
@@ -648,6 +651,7 @@
     flushInterim();
     dictBox.blur();
     $('#dictBar').hidden = true;
+    document.body.classList.remove('dictmode');
     dictBox.value = ''; dk.sent = 0; dk.last = '';
     $('#mic').classList.remove('on'); $('#mic').textContent = '🎤 開始';
     if (st.wake) { try { st.wake.release(); } catch (e) {} st.wake = null; }
