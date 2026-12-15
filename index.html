@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>開會即時翻譯</title>
+<meta name="description" content="開會時把日文、英文即時翻成中文。語音辨識和翻譯都用 Chrome 內建功能，免費。">
+<meta name="theme-color" content="#2f6f5e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css?v=1">
+</head>
+<body>
+<header id="top">
+  <div class="row1">
+    <div class="title"><img src="icons/icon-192.png" alt="" width="28" height="28"> 開會即時翻譯</div>
+    <div class="langs" role="group" aria-label="對方說的語言">
+      <button type="button" class="lang" data-lang="ja">日文</button>
+      <button type="button" class="lang" data-lang="en">英文</button>
+    </div>
+    <button type="button" id="mic" class="mic">🎤 開始</button>
+  </div>
+  <div id="status" class="status">準備中…</div>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+
+<main id="log" aria-live="polite"></main>
+<button type="button" id="toBottom" class="toBottom" hidden>↓ 最新</button>
+
+<footer id="tools">
+  <button type="button" id="fsDown" title="字小一點">A−</button>
+  <button type="button" id="fsUp" title="字大一點">A＋</button>
+  <label class="chk"><input type="checkbox" id="showSrc" checked> 顯示原文</label>
+  <button type="button" id="setupBtn">設定與檢查</button>
+  <span class="sp"></span>
+  <button type="button" id="copyBtn">複製全部</button>
+  <button type="button" id="dlBtn">下載文字檔</button>
+  <button type="button" id="clearBtn">清除</button>
+</footer>
+
+<div id="setup" class="setup" hidden>
+  <div class="panel">
+    <div class="phead"><b>設定與檢查</b><button type="button" id="setupClose" class="x" aria-label="關閉">✕</button></div>
+    <h3>這台電腦能不能用</h3>
+    <ul id="checks" class="checks"></ul>
+    <p class="btns">
+      <button type="button" id="prepTr" class="primary">下載翻譯模型（日、英）</button>
+      <button type="button" id="prepAsr">下載本機語音辨識</button>
+    </p>
+    <p class="note">翻譯模型第一次要下載，幾 GB，建議開會前先在家裡或辦公室網路下載好。下載完翻譯就在這台電腦上做，不會傳出去。<br>
+    語音辨識若顯示「Google 雲端」，代表聲音會送到 Google 轉成文字；可以按「下載本機語音辨識」試試看能不能改在電腦上做。</p>
+    <h3>詞彙表</h3>
+    <p class="note">人名、公司名、產品名翻錯時，在這裡寫固定譯法，一行一個，格式「原文 = 中文」。例如：<br>Tanaka = 田中<br>エムテック = M-Tech</p>
+    <textarea id="glossary" rows="6" spellcheck="false" placeholder="Tanaka = 田中"></textarea>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script>
+// 8 秒後程式還沒啟動，就顯示提示（舊瀏覽器看不懂新語法時，畫面不會空白沒說明）
+setTimeout(function(){
+  if (window.APP_READY) return;
+  var b = document.getElementById('banner');
+  b.hidden = false;
+  b.textContent = '這個瀏覽器無法執行本頁。請用電腦版 Chrome（138 版以上）打開。';
+}, 8000);
+</script>
+<script src="app.js?v=1"></script>
+</body>
+</html>

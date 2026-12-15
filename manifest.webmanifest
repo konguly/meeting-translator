@@ -1,0 +1,16 @@
+{
+  "name": "開會即時翻譯",
+  "short_name": "即時翻譯",
+  "description": "開會時把日文、英文即時翻成中文，用 Chrome 內建語音辨識和翻譯。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f3ee",
+  "theme_color": "#2f6f5e",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
