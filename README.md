@@ -7,3 +7,4 @@
   - Chrome 內建 Translator API：免費、在自己電腦上翻（電腦版 Chrome 138 以上）
   - Claude：用自己的 Anthropic API 金鑰，手機也能用。金鑰只存在該裝置的瀏覽器
 - `vendor/anthropic-sdk.js` 是官方 @anthropic-ai/sdk 1.21.0 打包成單一檔（授權見 vendor/anthropic-sdk-LICENSE.txt）
+- `vendor/opencc.js` 是 opencc-js 1.4.2（簡體轉台灣繁體，授權見 vendor/opencc-LICENSE.txt）

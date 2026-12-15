@@ -141,7 +141,7 @@
     return getTranslator(lang).then(function (tr) {
       var chunks = splitLong(src, 800);
       return Promise.all(chunks.map(function (c) { return tr.translate(c); })).then(function (r) {
-        return applyGloss(r.join(lang === 'ja' ? '' : ' ').trim());
+        return applyGloss(toTW(r.join(lang === 'ja' ? '' : ' ').trim()));
       });
     });
   }
@@ -173,15 +173,58 @@
     });
   }
   function sysPrompt(lang) {
-    var L = lang === 'ja' ? 'Japanese' : 'English';
-    var p = 'You are a live interpreter at a business meeting in Taiwan. The user message contains a ' + L +
-      ' passage from a speech-recognition transcript. Translate it into natural Traditional Chinese as used in Taiwan (繁體中文，台灣用語). ' +
-      'The transcript may have recognition errors and missing punctuation: infer the intended meaning and add Chinese punctuation. ' +
-      'Output only the Chinese translation of the passage marked to translate: no notes, no quotes, no romanization, and do not translate the earlier context.';
+    var p = '你是台灣商務會議的即時口譯員。使用者會給你一段語音辨識出來的' + (lang === 'ja' ? '日文' : '英文') + '（也可能混著英文或日文），請翻成台灣慣用的繁體中文。\n' +
+      '規則：\n' +
+      '1. 一律用繁體中文和台灣的慣用詞語，例如：軟體（不是软件）、資訊（不是信息）、影片（不是视频）、品質（不是质量）、專案（不是项目）、程式（不是程序）、網路、伺服器、資料庫、使用者、介面、品牌、行銷、預算、客戶。語氣自然，像台灣人在開會時說話。\n' +
+      '2. 語音辨識可能有錯字、沒有標點，請依上下文推測原意，加上中文標點。\n' +
+      '3. 只輸出譯文本身。不要解釋、不要註解、不要英文說明、不要列出其他譯法、不要寫出你的思考過程，也不要重複原文。\n' +
+      '4. 不要翻「前面的內容」那一段，那只是參考。';
     if (gloss.length) {
-      p += '\nAlways use these fixed translations:\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n');
+      p += '\n5. 下面這些詞一定照這樣翻：\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n');
     }
     return p;
+  }
+
+  // 簡體字轉台灣繁體（OpenCC，vendor/opencc.js）。只轉整句都是簡體的句子，
+  // 免得把本來就是繁體的字轉錯（例如「系統」變「繫統」）。
+  var cc = null;
+  (function loadCC() {
+    var sc = document.createElement('script');
+    sc.src = 'vendor/opencc.js?v=1';
+    sc.onload = function () {
+      try { cc = { tw: window.OpenCC.Converter({ from: 'cn', to: 'twp' }), cn: window.OpenCC.Converter({ from: 'tw', to: 'cn' }) }; } catch (e) {}
+    };
+    document.head.appendChild(sc);
+  })();
+  function toTW(t) {
+    if (!cc || !t) return t;
+    return t.split(/([。！？；，、：!?;,\n]+)/).map(function (part) {
+      if (!part) return part;
+      var conv = cc.tw(part);
+      if (cc.cn(part) === part) return conv; // 整句都是簡體
+      // 簡繁混在一起：只改有簡體字的那幾個字，本來就是繁體的不動
+      if (conv.length !== part.length) return part;
+      var out = '', i = 0;
+      while (i < part.length) {
+        if (conv[i] === part[i]) { out += part[i]; i++; continue; }
+        var j = i, simp = false;
+        while (j < part.length && conv[j] !== part[j]) { var ch = part[j]; if (cc.cn(ch) === ch && cc.tw(ch) !== ch) simp = true; j++; }
+        out += simp ? conv.slice(i, j) : part.slice(i, j);
+        i = j;
+      }
+      return out;
+    }).join('');
+  }
+  // 模型偶爾會把自言自語寫進譯文（wait, must be Traditional Chinese…），只留最後真正的譯文
+  var META = /(\bwait\b|\bhmm+\b|\bactually\b|\bmust be\b|\blet me\b|\bi should\b|\bi need to\b|\bfinal answer\b|\btranslation\s*[:：]|\bnote\s*[:：])[^。！？.!?:：\n]*[。！？.!?:：\n]?\s*/gi;
+  function fixZh(t) {
+    t = String(t || '');
+    var last = -1, m;
+    META.lastIndex = 0;
+    while ((m = META.exec(t))) last = m.index + m[0].length;
+    if (last >= 0 && t.slice(last).trim()) t = t.slice(last);
+    else if (last >= 0) t = t.replace(META, '');
+    return toTW(t.trim());
   }
   function claudeTranslate(seg, text, onText) {
     return getClient().then(function (c) {
@@ -190,8 +233,8 @@
         var p = st.segs[j];
         if (p.final && p.src && p.lang === seg.lang) ctx.unshift(p.src + (p.zh ? '\n→ ' + p.zh : ''));
       }
-      var user = (ctx.length ? 'Earlier in the meeting (context only, do not translate):\n' + ctx.join('\n') + '\n\n' : '') +
-        'Translate this:\n' + applyGloss(text);
+      var user = (ctx.length ? '前面的內容（只供參考，不要翻）：\n' + ctx.join('\n') + '\n\n' : '') +
+        '請把下面這段翻成台灣慣用的繁體中文，只輸出譯文：\n' + applyGloss(text);
       var model = claudeModel();
       var params = {
         model: model,
@@ -209,10 +252,10 @@
         stream = c.messages.stream(params);
       }
       var acc = '';
-      stream.on('text', function (d) { acc += d; if (onText) onText(applyGloss(acc)); });
+      stream.on('text', function (d) { acc += d; if (onText) onText(applyGloss(fixZh(acc))); });
       return stream.finalMessage().then(function (m) {
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
-        return applyGloss(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('').trim());
+        return applyGloss(fixZh(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('')));
       });
     });
   }
