@@ -343,6 +343,35 @@
   [srcPane, zhPane].forEach(function (p) { p.addEventListener('scroll', function () { $('#toBottom').hidden = nearBottom(); }); });
   function layoutSplit() { logEl.style.paddingBottom = ($('#tools').offsetHeight + 8) + 'px'; $('#toBottom').style.bottom = ($('#tools').offsetHeight + 12) + 'px'; }
   window.addEventListener('resize', layoutSplit);
+  // 中間的線可以用滑鼠或手指拖曳，調整上下兩半的大小（記在這台裝置）
+  var divEl = $('#divider');
+  function setSplit(r) {
+    r = Math.min(0.85, Math.max(0.15, r));
+    srcPane.style.flexGrow = String(r);
+    zhPane.style.flexGrow = String(1 - r);
+    return r;
+  }
+  setSplit(parseFloat(load('split', '0.5')) || 0.5);
+  divEl.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    var top = srcPane.getBoundingClientRect().top, bottom = zhPane.getBoundingClientRect().bottom;
+    var keepS1 = atEnd(srcPane), keepS2 = atEnd(zhPane), r = 0.5;
+    divEl.classList.add('drag'); document.body.classList.add('dragging');
+    try { divEl.setPointerCapture(e.pointerId); } catch (x) {}
+    function move(ev) {
+      r = setSplit((ev.clientY - top) / Math.max(1, bottom - top));
+      if (keepS1) srcPane.scrollTop = srcPane.scrollHeight;
+      if (keepS2) zhPane.scrollTop = zhPane.scrollHeight;
+    }
+    function up() {
+      divEl.classList.remove('drag'); document.body.classList.remove('dragging');
+      divEl.removeEventListener('pointermove', move); divEl.removeEventListener('pointerup', up); divEl.removeEventListener('pointercancel', up);
+      store('split', String(r));
+    }
+    move(e);
+    divEl.addEventListener('pointermove', move); divEl.addEventListener('pointerup', up); divEl.addEventListener('pointercancel', up);
+  });
+  divEl.addEventListener('dblclick', function () { setSplit(0.5); store('split', '0.5'); });
   $('#toBottom').addEventListener('click', scrollEnd);
 
   function newSeg(lang) {

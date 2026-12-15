@@ -38,12 +38,14 @@ main{flex:1;width:100%;max-width:1100px;margin:0 auto;padding:12px 16px 90px}
 main.split{display:flex;flex-direction:column;min-height:0;padding-top:6px}
 .pane{flex:1 1 0;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;overscroll-behavior:contain}
 .pane > .pad{margin-top:auto}
-.divider{flex:0 0 auto;display:flex;align-items:center;gap:10px;margin:6px 0;color:var(--muted);font-size:12px}
+.divider{flex:0 0 auto;display:flex;align-items:center;gap:10px;margin:2px 0;padding:8px 0;color:var(--muted);font-size:12px;cursor:row-resize;touch-action:none;user-select:none;-webkit-user-select:none}
+.divider:hover::before,.divider:hover::after,.divider.drag::before,.divider.drag::after{opacity:1;height:3px}
+body.dragging{cursor:row-resize;user-select:none;-webkit-user-select:none}
 .divider::before,.divider::after{content:"";flex:1;height:2px;background:var(--green);opacity:.55;border-radius:2px}
 .ln{padding:5px 2px;line-height:1.45;word-break:break-word;border-left:3px solid transparent;padding-left:8px}
 .srcPane .ln{font-size:calc(var(--fs) * .75);color:var(--text)}
 .srcPane .ln .meta{font-size:12px;color:var(--muted);margin-right:6px}
-.zhPane .ln{font-size:var(--fs);font-weight:500}
+.zhPane .ln{font-size:calc(var(--fs) * .75);font-weight:500}
 .ln.wait{color:var(--muted)}
 .ln.live{color:var(--muted);border-left-color:var(--orange)}
 body.nosrc .srcPane,body.nosrc .divider{display:none}
