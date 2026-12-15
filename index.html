@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=6">
+<link rel="stylesheet" href="app.css?v=7">
 </head>
 <body>
 <header id="top">
@@ -27,7 +27,11 @@
 
 <div id="banner" class="banner" hidden></div>
 
-<main id="log" aria-live="polite"></main>
+<main id="log" class="split">
+  <section id="srcPane" class="pane srcPane" aria-label="原文"><div class="pad"></div></section>
+  <div class="divider" id="divider"><span>↑ 原文　　中文 ↓</span></div>
+  <section id="zhPane" class="pane zhPane" aria-live="polite" aria-label="中文翻譯"><div class="pad"></div></section>
+</main>
 <button type="button" id="toBottom" class="toBottom" hidden>↓ 最新</button>
 
 <footer id="tools">
@@ -90,6 +94,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

@@ -293,48 +293,64 @@
   }
 
   /* ---------- 字幕畫面 ---------- */
-  function nearBottom() { return window.innerHeight + window.scrollY >= document.body.scrollHeight - 140; }
-  function scrollEnd() { window.scrollTo(0, document.body.scrollHeight); }
-  window.addEventListener('scroll', function () { $('#toBottom').hidden = nearBottom(); });
+  var srcPane = $('#srcPane'), zhPane = $('#zhPane');
+  function atEnd(p) { return p.scrollHeight - p.scrollTop - p.clientHeight < 80; }
+  function nearBottom() { return atEnd(srcPane) && atEnd(zhPane); }
+  function scrollEnd() { srcPane.scrollTop = srcPane.scrollHeight; zhPane.scrollTop = zhPane.scrollHeight; $('#toBottom').hidden = true; }
+  [srcPane, zhPane].forEach(function (p) { p.addEventListener('scroll', function () { $('#toBottom').hidden = nearBottom(); }); });
+  function layoutSplit() { logEl.style.paddingBottom = ($('#tools').offsetHeight + 8) + 'px'; $('#toBottom').style.bottom = ($('#tools').offsetHeight + 12) + 'px'; }
+  window.addEventListener('resize', layoutSplit);
   $('#toBottom').addEventListener('click', scrollEnd);
 
   function newSeg(lang) {
-    var s = { id: st.nextId++, lang: lang || st.src, t: Date.now(), src: '', zh: '', zhFor: '', final: false, dirty: false, done: false, el: null };
+    var s = { id: st.nextId++, lang: lang || st.src, t: Date.now(), src: '', zh: '', zhFor: '', final: false, dirty: false, done: false, srcEl: null, zhEl: null };
     st.segs.push(s);
     return s;
   }
+  function clearEmpty() { Array.prototype.forEach.call(logEl.querySelectorAll('.empty'), function (e) { e.remove(); }); }
+  function removeSeg(s) {
+    if (s.srcEl) s.srcEl.remove();
+    if (s.zhEl) s.zhEl.remove();
+    var i = st.segs.indexOf(s); if (i >= 0) st.segs.splice(i, 1);
+  }
   function renderSeg(s) {
-    var stick = nearBottom();
-    var empty = logEl.querySelector('.empty'); if (empty) empty.remove();
-    if (!s.el) {
-      s.el = document.createElement('div'); s.el.className = 'seg';
-      s.el.innerHTML = '<div class="meta"></div><div class="src"></div><div class="zh"></div>';
-      logEl.appendChild(s.el);
+    var s1 = atEnd(srcPane), s2 = atEnd(zhPane);
+    clearEmpty();
+    if (!s.srcEl) {
+      s.srcEl = document.createElement('div'); s.srcEl.className = 'ln';
+      s.srcEl.innerHTML = '<span class="meta"></span><span class="tx"></span>';
+      srcPane.appendChild(s.srcEl);
+      s.zhEl = document.createElement('div'); s.zhEl.className = 'ln';
+      zhPane.appendChild(s.zhEl);
     }
-    s.el.classList.toggle('live', !s.final);
-    s.el.querySelector('.meta').textContent = hhmmss(s.t) + ' · ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang);
-    s.el.querySelector('.src').textContent = s.src;
-    var zh = s.el.querySelector('.zh');
-    if (s.err) { zh.textContent = s.err; zh.className = 'zh wait'; }
-    else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); zh.className = 'zh'; }
-    else { zh.textContent = '…'; zh.className = 'zh wait'; }
-    if (stick) scrollEnd();
+    s.srcEl.classList.toggle('live', !s.final);
+    s.srcEl.querySelector('.meta').textContent = hhmmss(s.t);
+    s.srcEl.querySelector('.tx').textContent = s.src;
+    var zh = s.zhEl, cls = 'ln';
+    if (s.err) { zh.textContent = s.err; cls += ' wait'; }
+    else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); }
+    else { zh.textContent = '…'; cls += ' wait'; }
+    if (!s.final) cls += ' live';
+    zh.className = cls;
+    if (s1) srcPane.scrollTop = srcPane.scrollHeight;
+    if (s2) zhPane.scrollTop = zhPane.scrollHeight;
   }
   function showEmpty() {
-    logEl.innerHTML = '<div class="empty">選好對方說的語言（日文或英文），按「🎤 開始」。<br>對方說話時，原文和中文會一句一句出現在這裡。</div>';
+    srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好對方說的語言（日文或英文），按「🎤 開始」。<br>聽到的原文會出現在上面這一半。</div>';
+    zhPane.innerHTML = '<div class="pad"></div><div class="empty">翻好的中文會出現在下面這一半，新的字從最下面出現往上推。</div>';
   }
 
   var lastFinal = { text: '', at: 0 };
   function commitFinal(text) {
     text = (text || '').trim();
     if (text && text === lastFinal.text && Date.now() - lastFinal.at < 4000) { // iPhone 有時同一句會送兩次
-      if (st.cur && st.cur.src === text) { if (st.cur.el) st.cur.el.remove(); st.segs.splice(st.segs.indexOf(st.cur), 1); st.cur = null; }
+      if (st.cur && st.cur.src === text) { removeSeg(st.cur); st.cur = null; }
       return;
     }
     if (text) lastFinal = { text: text, at: Date.now() };
     var s = st.cur;
     st.cur = null;
-    if (!text) { if (s && s.el) { s.el.remove(); st.segs.splice(st.segs.indexOf(s), 1); } return; }
+    if (!text) { if (s) removeSeg(s); return; }
     if (!s) s = newSeg();
     s.src = text; s.final = true; s.dirty = false;
     renderSeg(s);
@@ -441,7 +457,7 @@
     st.running = true;
     st.quickEnds = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
-    var empty = logEl.querySelector('.empty'); if (empty) empty.remove();
+    clearEmpty();
     if (engine() === 'chrome') getTranslator(st.src);
     else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
     checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
@@ -683,6 +699,7 @@
   gEl.addEventListener('input', function () { store('gloss', gEl.value); parseGloss(gEl.value); });
 
   /* ---------- 啟動 ---------- */
+  layoutSplit();
   renderKeySaved();
   renderEngine();
   setSrc(st.src);
