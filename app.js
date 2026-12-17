@@ -1078,7 +1078,7 @@
   });
 
   /* ---------- 語音辨識方式、OpenAI 金鑰 ---------- */
-  function asrBtnLabel(m) { return '聽打：' + (m === 'openai' ? 'OpenAI' : (IS_IOS ? '內建' : 'Chrome')); }
+  function asrBtnLabel(m) { return '聽打：' + (m === 'openai' ? 'OpenAI' : (IS_IOS ? '內建' : 'Chrome 內建')); }
   // 切換聽打方式；正在聽的話，直接換過去繼續聽
   function setAsr(m) {
     if (m === asrMode()) { renderAsr(); return; }
