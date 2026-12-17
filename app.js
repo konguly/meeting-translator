@@ -481,7 +481,16 @@
   var HOLD_MS = 1200;
   var JA_END = /([。．？！?!]|(です|ます|ました|ません|でした|ましょう|でしょう|ください|ございます|ございました|ませんでした)(か|ね|よ|よね)?)$/;
   var EN_END = /[.?!。？！]["'”’)\]]?$/;
-  function endsSentence(lang, t) { t = (t || '').trim(); return lang === 'en' ? EN_END.test(t) : JA_END.test(t); }
+  // 英文：Mr. Dr. e.g. 這類縮寫的點不算句尾
+  var EN_ABBR = /\b(mr|mrs|ms|dr|prof|st|vs|etc|inc|ltd|co|jr|sr|no|approx|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i;
+  // 英文：Chrome 的英文常常沒有標點，新的一段用這些字開頭時，通常是新的一句
+  var EN_START = /^(so|okay|ok|alright|all right|now|well|anyway|anyways|next|also|however|actually|basically|first|firstly|second|secondly|finally|and then|then|but|meanwhile|in addition|on the other hand|by the way|let's|let me|thank you|thanks)\b/i;
+  function endsSentence(lang, t) {
+    t = (t || '').trim();
+    if (lang !== 'en') return JA_END.test(t);
+    return EN_END.test(t) && !EN_ABBR.test(t.replace(/["'”’)\]]+$/, ''));
+  }
+  function words(t) { return (t || '').trim().split(/\s+/).filter(Boolean).length; }
   function tooLong(lang, t) { return lang === 'en' ? t.split(/\s+/).length >= 35 : t.length >= 100; }
   function joinTx(lang, a, b) { if (!a) return b || ''; if (!b) return a; return lang === 'en' ? a + ' ' + b : a + b; }
   function touch() { st.lastAct = Date.now(); }
@@ -507,6 +516,8 @@
     }
     lastPiece = { text: text, at: Date.now() };
     if (c && lang && c.lang !== lang) { finalizeCur(); c = null; }
+    // 英文沒標點時：這一句已經夠長，新的一段又像新句子的開頭，就先把前面定稿
+    if (c && c.lang === 'en' && (!lang || lang === 'en') && c.base && words(c.base) >= 8 && EN_START.test(text)) { finalizeCur(); c = null; }
     c = curSeg(lang);
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
