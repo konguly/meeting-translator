@@ -892,16 +892,16 @@
   }
   function renderChecks() {
     var html = '';
-    html += li(SR ? 'ok' : 'bad', '語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome'));
+    var NOW = '（現在用這個）';
+    html += li(SR ? 'ok' : 'bad', (IS_IOS ? 'iPhone' : 'Chrome') + ' 內建語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome') + (SR && asrMode() !== 'openai' ? NOW : ''));
     ['ja', 'en'].forEach(function (l) {
       var a = asrLabel(l); html += li(a[0], LANGS[l].label + '語音辨識：' + a[1]);
     });
-    html += li(oaKey() ? 'ok' : 'mid', 'OpenAI 雲端辨識：' + (oaKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'openai' ? '（現在用這個）' : ''));
+    html += li(oaKey() ? 'ok' : 'mid', 'OpenAI 雲端辨識：' + (oaKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'openai' ? NOW : ''));
     ['ja', 'en'].forEach(function (l) {
-      var t = trLabel(l); html += li(t[0], 'Chrome 內建 ' + LANGS[l].label + ' → 中文：' + t[1]);
+      var t = trLabel(l); html += li(t[0], 'Chrome 內建翻譯 ' + LANGS[l].label + ' → 中文：' + t[1] + (engine() === 'chrome' ? NOW : ''));
     });
-    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰'));
-    html += li('ok', '現在用：' + (engine() === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建翻譯'));
+    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰') + (engine() === 'claude' ? NOW : ''));
     $('#checks').innerHTML = html;
     var need = HAS_TR && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable' || st.trState.ja === 'error' || st.trState.en === 'error');
     $('#prepTr').hidden = !HAS_TR;
