@@ -1050,8 +1050,21 @@
   });
 
   /* ---------- 語音辨識方式、OpenAI 金鑰 ---------- */
+  function asrBtnLabel(m) { return '聽打：' + (m === 'openai' ? 'OpenAI' : (IS_IOS ? '內建' : 'Chrome')); }
+  // 切換聽打方式；正在聽的話，直接換過去繼續聽
+  function setAsr(m) {
+    if (m === asrMode()) { renderAsr(); return; }
+    var was = st.running;
+    if (was) stopAll();
+    store('asr', m); renderAsr(); renderChecks();
+    if (m === 'openai' && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
+    if (m === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識'); return; }
+    toast('改用' + (m === 'openai' ? ' OpenAI 雲端辨識' : (IS_IOS ? '內建語音辨識' : ' Chrome 語音辨識')));
+    if (was) startAll();
+  }
   function renderAsr() {
     var m = asrMode();
+    $('#asrBtn').textContent = asrBtnLabel(m);
     Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) { r.checked = r.value === m; });
     $('#openaiBox').hidden = m !== 'openai';
     var k = oaKey();
@@ -1065,15 +1078,9 @@
     var k = $('#okey'); setTimeout(function () { if (k.scrollIntoView) k.scrollIntoView({ block: 'center' }); k.focus(); }, 50);
   }
   Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) {
-    r.addEventListener('change', function () {
-      if (!r.checked) return;
-      var was = st.running;
-      if (was) stopAll();
-      store('asr', r.value); renderAsr(); renderChecks();
-      if (r.value === 'openai' && !oaKey()) askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰');
-      toast('改用' + (r.value === 'openai' ? ' OpenAI 雲端辨識' : '瀏覽器內建辨識') + (was ? '，請再按開始' : ''));
-    });
+    r.addEventListener('change', function () { if (r.checked) setAsr(r.value); });
   });
+  $('#asrBtn').addEventListener('click', function () { setAsr(asrMode() === 'openai' ? 'browser' : 'openai'); });
   var okeyEl = $('#okey');
   okeyEl.value = oaKey();
   okeyEl.addEventListener('input', function () { store('okey', okeyEl.value.trim()); $('#okeyMsg').textContent = ''; renderAsr(); renderChecks(); });
