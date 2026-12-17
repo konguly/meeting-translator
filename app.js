@@ -887,8 +887,8 @@
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
     if (a === 'downloading') return ['mid', 'Google 雲端（本機辨識下載中）'];
-    if (IS_IOS) return ['ok', 'Apple 的語音辨識（需要網路；停頓時會自己停，網頁會自動接上）'];
-    return ['mid', '雲端辨識（需要網路）'];
+    if (IS_IOS) return ['ok', 'iPhone 內建語音辨識（需要網路；停頓時會自己停，網頁會自動接上）'];
+    return ['mid', 'Chrome 內建，透過 Google 雲端辨識（需要網路）'];
   }
   function renderChecks() {
     var html = '';
@@ -1034,7 +1034,7 @@
     var e = engine();
     $('#engineBtn').textContent = '翻譯：' + (e === 'claude' ? 'Claude' : 'Chrome 內建');
     Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = !HAS_TR && r.value === 'chrome'; });
-    $('#engChromeNote').textContent = HAS_TR ? '免費，在這台電腦上翻，講到一半就會先翻。' : '這台裝置沒有，只有電腦版 Chrome 138 以上才有。';
+    $('#engChromeNote').textContent = HAS_TR ? '免費。在這台電腦上用 Chrome 翻譯，講到一半就會先翻。' : '這台裝置沒有，只有電腦版 Chrome 138 以上才有。';
     $('#claudeBox').hidden = e !== 'claude';
     updateStatus(); checkBrowser();
   }
@@ -1097,8 +1097,8 @@
     if (was) stopAll();
     store('asr', m); renderAsr(); renderChecks();
     if (m === 'openai' && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
-    if (m === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識'); return; }
-    toast('改用' + (m === 'openai' ? ' OpenAI 雲端辨識' : (IS_IOS ? '內建語音辨識' : ' Chrome 語音辨識')));
+    if (m === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome 或 iPhone'); return; }
+    toast('改用' + (m === 'openai' ? ' OpenAI 雲端辨識' : (IS_IOS ? ' iPhone 內建語音辨識' : ' Chrome 內建語音辨識')));
     if (!was) return;
     if (!IS_IOS) { startAll(); return; }
     // iPhone：等上一個收音真的放掉麥克風再開；錄音要用的聲音元件趁這次點按先開好，Safari 才不會擋
@@ -1110,6 +1110,10 @@
   }
   function renderAsr() {
     var m = asrMode();
+    if (IS_IOS) {
+      $('#asrBrowserName').textContent = 'iPhone 內建';
+      $('#asrBrowserNote').textContent = '免費。用 iPhone 的語音辨識；比較容易漏字、斷句怪。';
+    }
     $('#asrBtn').textContent = asrBtnLabel(m);
     Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) { r.checked = r.value === m; });
     $('#openaiBox').hidden = m !== 'openai';

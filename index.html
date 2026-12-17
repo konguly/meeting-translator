@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=29">
+<link rel="stylesheet" href="app.css?v=30">
 </head>
 <body>
 <header id="top">
@@ -59,8 +59,8 @@
     <p class="note">翻譯模型第一次要下載，幾 GB，建議開會前先在家裡或辦公室網路下載好。下載完翻譯就在這台電腦上做，不會傳出去。<br>
     語音辨識若顯示「Google 雲端」，代表聲音會送到 Google 轉成文字；可以按「下載本機語音辨識」試試看能不能改在電腦上做。</p>
     <h3>語音辨識方式</h3>
-    <label class="eng"><input type="radio" name="asr" value="browser"> <b>瀏覽器內建</b> <span class="note">免費。電腦版 Chrome 最好用；iPhone 上比較容易漏字、斷句怪。</span></label>
-    <label class="eng"><input type="radio" name="asr" value="openai"> <b>OpenAI 雲端辨識</b> <span class="note">網頁自己錄音，每講完一段（或最多約 12 秒）送到 OpenAI 轉成文字，再翻成中文。不靠瀏覽器或 iPhone 的辨識，但字幕會慢幾秒，要付費。</span></label>
+    <label class="eng"><input type="radio" name="asr" value="browser"> <b id="asrBrowserName">Chrome 內建</b> <span id="asrBrowserNote" class="note">免費。在這台電腦上用 Chrome 的語音辨識，講話時馬上出字。</span></label>
+    <label class="eng"><input type="radio" name="asr" value="openai"> <b>OpenAI 雲端辨識</b> <span class="note">網頁自己錄音，每講完一段（或最多約 12 秒）送到 OpenAI 轉成文字，再翻成中文。不靠 Chrome 內建或 iPhone 內建的辨識，但字幕會慢幾秒，要付費。</span></label>
     <div id="openaiBox" class="claudeBox" hidden>
       <p class="note"><b>每個人用自己的 OpenAI API 金鑰。</b>和 Claude 金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
       <label class="fld">你的 OpenAI API 金鑰
@@ -109,6 +109,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=29"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>
