@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=1">
+<link rel="stylesheet" href="app.css?v=2">
 </head>
 <body>
 <header id="top">
@@ -114,8 +114,10 @@
   <section class="card" id="s4" hidden>
     <h2><span class="no">4</span>會議紀錄</h2>
     <p class="btns"><button type="button" id="genBtn" class="primary">整理成會議紀錄</button>
+      <button type="button" id="copyAi">複製給 Claude</button>
       <span id="genNote" class="note"></span></p>
-    <textarea id="minutes" rows="18" spellcheck="false" placeholder="按「整理成會議紀錄」後會出現在這裡，可以直接修改。"></textarea>
+    <p class="note">沒有 Claude 金鑰也可以：按「複製給 Claude」，貼到 claude.ai 或 Claude Duet，用你的訂閱方案整理，不另外收費；再把整理好的紀錄貼回下面。</p>
+    <textarea id="minutes" rows="18" spellcheck="false" placeholder="按「整理成會議紀錄」後會出現在這裡，或把 Claude 整理好的紀錄貼在這裡，可以直接修改。"></textarea>
     <p class="btns">
       <button type="button" id="copyBtn">複製紀錄</button>
       <button type="button" id="dlMin">下載紀錄</button>
@@ -143,7 +145,7 @@
       <p class="note">用 Scribe v3 模型。官方價格每小時錄音 0.20 美元（約台幣 6～7 元），分講者不另外收費；有填「議程、專有名詞」時每小時多 0.05 美元。安靜的時間也算錢。實際以 ElevenLabs 的帳單為準。</p>
     </div>
 
-    <h3>整理會議紀錄：Claude</h3>
+    <h3>整理會議紀錄：Claude（可不填，不填就用「複製給 Claude」）</h3>
     <div class="box">
       <label class="fld">你的 Claude API 金鑰（和「開會即時翻譯」共用同一把）
         <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk-ant- 開頭的金鑰"><button type="button" class="show" data-for="ckey">顯示</button></span>
@@ -188,6 +190,6 @@ setTimeout(function(){
   b.textContent = '您的瀏覽器版本太舊，請更新 iOS 或改用其他瀏覽器。';
 }, 8000);
 </script>
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

@@ -778,18 +778,21 @@
       '【待辦事項】\n1. 要做的事｜負責：誰（哪一方）｜期限：日期，沒講就寫「未定」\n\n' +
       '【待確認／未解決】\n還沒談定、要回去確認或下次再談的事。沒有就寫「無」。';
   }
-  var gen = { on: false, stream: null };
-  function runGen() {
-    if (gen.on) { try { gen.stream.abort(); } catch (e) {} return; }
-    if (!m.utts.length) { toast('先轉成文字'); return; }
-    if (!ckey()) { openSetup(); $('#ckeyMsg').textContent = '先貼上你自己的 Claude 金鑰，才能整理會議紀錄。'; return; }
+  function userMsg() {
     var unnamed = m.order.filter(function (id) { return !who(id).named; }).length;
     var info = '會議名稱：' + (m.title || '（沒填）') + '\n日期：' + (m.date || '（沒填）') + '\n會議長度：' + durText(m.audioDur || (m.utts.length ? m.utts[m.utts.length - 1].e : 0)) +
       '\n各方：' + sides().join('、') + '（' + sides()[0] + '是寫紀錄的這一方）' +
       '\n與會者名單：\n' + (m.people || '（沒填）') +
       '\n議程、專有名詞：' + (m.terms || '（沒填）') +
       (unnamed ? '\n注意：有 ' + unnamed + ' 位講者沒有標名字。' : '');
-    var user = '<會議資料>\n' + info + '\n</會議資料>\n\n<逐字稿>\n' + transcriptText() + '\n</逐字稿>\n\n請依照格式整理成會議紀錄，只輸出紀錄本身。';
+    return '<會議資料>\n' + info + '\n</會議資料>\n\n<逐字稿>\n' + transcriptText() + '\n</逐字稿>\n\n請依照格式整理成會議紀錄，只輸出紀錄本身。';
+  }
+  var gen = { on: false, stream: null };
+  function runGen() {
+    if (gen.on) { try { gen.stream.abort(); } catch (e) {} return; }
+    if (!m.utts.length) { toast('先轉成文字'); return; }
+    if (!ckey()) { openSetup(); $('#ckeyMsg').textContent = '先貼上你自己的 Claude 金鑰，才能在網頁裡整理。沒有金鑰也可以關掉設定，按「複製給 Claude」。'; return; }
+    var user = userMsg();
     var model = cmodel();
     gen.on = true;
     var btn = $('#genBtn'); btn.textContent = '停止'; btn.classList.remove('primary');
@@ -847,11 +850,31 @@
   }
   $('#copyBtn').addEventListener('click', function () {
     var t = $('#minutes').value; if (!t.trim()) { toast('還沒有紀錄'); return; }
-    var done = function () { toast('已複製，可以貼到 Email、LINE 或 Word'); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { fallbackCopy(t); done(); });
-    else { fallbackCopy(t); done(); }
+    copyText(t, function () { toast('已複製，可以貼到 Email、LINE 或 Word'); });
   });
-  function fallbackCopy(t) { var ta = $('#minutes'); ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (e) {} }
+  function fallbackCopy(t) {
+    var ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.left = '0'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.focus(); ta.select(); try { ta.setSelectionRange(0, t.length); } catch (e) {}
+    var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+    ta.remove(); return ok;
+  }
+  function copyText(t, done) {
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { if (fallbackCopy(t)) done(); else toast('複製失敗，請改用「下載逐字稿」'); });
+    else if (fallbackCopy(t)) done(); else toast('複製失敗，請改用「下載逐字稿」');
+  }
+  // 不用 Claude 金鑰：把整理規則、會議資料和標好名字的逐字稿一起複製，貼到 claude.ai 或 Claude Duet
+  function forClaude() {
+    return sysPrompt() + '\n\n以下是這場會議的資料和逐字稿。\n\n' + userMsg();
+  }
+  $('#copyAi').addEventListener('click', function () {
+    if (!m.utts.length) { toast('先轉成文字'); return; }
+    var t = forClaude();
+    copyText(t, function () {
+      $('#genNote').textContent = '已複製（' + t.length + ' 字）。貼到 claude.ai 或 Claude Duet 送出，再把整理好的紀錄貼回下面的框框，就能修改、下載。';
+      toast('已複製給 Claude，貼上送出就好', 3500);
+    });
+  });
   $('#dlMin').addEventListener('click', function () { var t = $('#minutes').value; if (!t.trim()) { toast('還沒有紀錄'); return; } download(t, baseName() + ' 會議紀錄.txt'); });
   $('#dlTx').addEventListener('click', function () { if (!m.utts.length) { toast('還沒有逐字稿'); return; } download(transcriptText(), baseName() + ' 逐字稿.txt'); });
 
@@ -903,7 +926,7 @@
     if (rec.on) parts.push('● 錄音中 ' + hms((Date.now() - rec.t0) / 1000));
     else if (asr.on) parts.push('轉文字中…');
     else if (gen.on) parts.push('整理紀錄中…');
-    if (!ekey() || !ckey()) parts.push('還沒填' + (!ekey() ? ' ElevenLabs' : '') + (!ekey() && !ckey() ? ' 和' : '') + (!ckey() ? ' Claude' : '') + ' 金鑰（按「設定」）');
+    if (!ekey()) parts.push('還沒填 ElevenLabs 金鑰（按「設定」）');
     var c = m && m.cost ? m.cost : { asr: 0, claude: 0 };
     if (c.asr || c.claude) parts.push('這場：轉文字 ' + money(c.asr) + '・整理 ' + money(c.claude) + '・合計 ' + money(c.asr + c.claude));
     else if (!parts.length) parts.push('先錄音或上傳錄音檔');
@@ -951,12 +974,13 @@
   setSrc(srcMode);
   var curId = load(LS + 'cur', '');
   openMeeting(curId);
-  if (!ekey() || !ckey()) {
-    var b = banner('第一次用：請先按右上角「設定」，貼上你自己的 <b>ElevenLabs</b>（分講者、轉文字）和 <b>Claude</b>（整理紀錄）API 金鑰。' + (ckey() ? '<br>Claude 金鑰已經在「開會即時翻譯」存過了，會直接用同一把。' : '') +
+  if (!ekey()) {
+    var b = banner('第一次用：請先按右上角「設定」，貼上你自己的 <b>ElevenLabs</b> API 金鑰（分講者、轉文字）。' +
+      (ckey() ? '<br>Claude 金鑰已經在「開會即時翻譯」存過了，會直接用同一把。' : '<br><b>Claude</b> 金鑰可填可不填：不填的話，轉好文字後按「複製給 Claude」，貼到 claude.ai 整理。') +
       '<br><button type="button" id="goSetup" class="primary">打開設定</button>');
     b.querySelector('#goSetup').onclick = function () { banner(''); openSetup(); };
   }
   checkLeftover();
   window.APP_READY = true;
-  window.__mm = { get m() { return m; }, buildUtts: buildUtts, gotTranscript: gotTranscript, transcriptText: transcriptText, sysPrompt: sysPrompt, keyterms: keyterms, setAudio: setAudio };
+  window.__mm = { get m() { return m; }, forClaude: forClaude, buildUtts: buildUtts, gotTranscript: gotTranscript, transcriptText: transcriptText, sysPrompt: sysPrompt, keyterms: keyterms, setAudio: setAudio };
 })();
