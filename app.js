@@ -901,7 +901,7 @@
       var t = trLabel(l); html += li(t[0], 'Chrome 內建 ' + LANGS[l].label + ' → 中文：' + t[1]);
     });
     html += li(claudeKey() ? 'ok' : 'mid', 'Claude 翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰'));
-    html += li('ok', '現在用：' + (engine() === 'claude' ? 'Claude 翻譯' : 'Chrome 內建翻譯'));
+    html += li('ok', '現在用：' + (engine() === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建翻譯'));
     $('#checks').innerHTML = html;
     var need = HAS_TR && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable' || st.trState.ja === 'error' || st.trState.en === 'error');
     $('#prepTr').hidden = !HAS_TR;
@@ -1032,7 +1032,7 @@
   /* ---------- 翻譯引擎切換 ---------- */
   function renderEngine() {
     var e = engine();
-    $('#engineBtn').textContent = '翻譯：' + (e === 'claude' ? 'Claude' : 'Chrome 內建');
+    $('#engineBtn').textContent = '翻譯：' + (e === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建');
     Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = !HAS_TR && r.value === 'chrome'; });
     $('#engChromeNote').textContent = HAS_TR ? '免費。在這台電腦上用 Chrome 翻譯，講到一半就會先翻。' : '這台裝置沒有，只有電腦版 Chrome 138 以上才有。';
     $('#claudeBox').hidden = e !== 'claude';
@@ -1059,7 +1059,7 @@
   $('#engineBtn').addEventListener('click', function () {
     if (!HAS_TR) { if (claudeKey()) { openSetup(); toast('這台裝置只能用 Claude 翻譯'); } else askKey('這台裝置只能用 Claude 翻譯，請貼上你自己的 Claude API 金鑰'); return; }
     setEngine(engine() === 'claude' ? 'chrome' : 'claude');
-    toast('改用' + (engine() === 'claude' ? ' Claude ' : ' Chrome 內建') + '翻譯');
+    toast('改用' + (engine() === 'claude' ? ' Claude 雲端' : ' Chrome 內建') + '翻譯');
   });
   Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) {
     r.addEventListener('change', function () { if (r.checked) setEngine(r.value); });

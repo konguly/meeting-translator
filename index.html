@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=31">
+<link rel="stylesheet" href="app.css?v=32">
 </head>
 <body>
 <header id="top">
@@ -74,7 +74,7 @@
     </div>
     <h3>翻譯方式</h3>
     <label class="eng"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
-    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude</b> <span class="note">手機、平板也能用。每句講完約一兩秒出中文。</span></label>
+    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">送到 Claude 翻成中文，手機、平板也能用。每句講完約一兩秒出中文，要付費。</span></label>
     <div id="claudeBox" class="claudeBox" hidden>
       <p class="note"><b>每個人用自己的 API 金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到你的金鑰，費用也各自記在自己的帳戶。</p>
       <label class="fld">你的 Claude API 金鑰
@@ -109,6 +109,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=31"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>
