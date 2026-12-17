@@ -109,3 +109,4 @@ button[hidden]{display:none!important}
 .note a{color:var(--green);font-weight:700;text-decoration:underline}
 @media (prefers-color-scheme: dark){.note a{color:#7fd1b5}}
 #clearBtn.sure{background:#c0392b;color:#fff;border-color:#c0392b}
+.checks .grp{color:var(--muted,#888);font-weight:700;font-size:14px;margin-top:6px;list-style:none}.checks .grp:first-child{margin-top:0}.checks .sub{padding-left:1.6em;font-size:14px}

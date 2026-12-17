@@ -887,20 +887,30 @@
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
     if (a === 'downloading') return ['mid', 'Google 雲端（本機辨識下載中）'];
-    if (IS_IOS) return ['ok', 'iPhone 內建語音辨識（需要網路；停頓時會自己停，網頁會自動接上）'];
+    if (IS_IOS) return ['ok', 'iPhone 內建語音辨識，需要網路；停頓時會自己停，網頁會自動接上'];
     return ['mid', 'Chrome 內建，透過 Google 雲端辨識（需要網路）'];
   }
   function renderChecks() {
     var html = '';
     var NOW = '（現在用這個）';
+    function sub(cls, text) { return li(cls + ' sub', text); }
+    function worst(a, b) { return a === 'bad' || b === 'bad' ? 'bad' : a === 'mid' || b === 'mid' ? 'mid' : 'ok'; }
+    // 聽打
+    html += '<li class="grp">聽打</li>';
     html += li(SR ? 'ok' : 'bad', (IS_IOS ? 'iPhone' : 'Chrome') + ' 內建語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome') + (SR && asrMode() !== 'openai' ? NOW : ''));
-    ['ja', 'en'].forEach(function (l) {
-      var a = asrLabel(l); html += li(a[0], LANGS[l].label + '語音辨識：' + a[1]);
+    if (SR) ['ja', 'en'].forEach(function (l) {
+      var a = asrLabel(l); html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
     html += li(oaKey() ? 'ok' : 'mid', 'OpenAI 雲端辨識：' + (oaKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'openai' ? NOW : ''));
-    ['ja', 'en'].forEach(function (l) {
-      var t = trLabel(l); html += li(t[0], 'Chrome 內建翻譯 ' + LANGS[l].label + ' → 中文：' + t[1] + (engine() === 'chrome' ? NOW : ''));
-    });
+    // 翻譯
+    html += '<li class="grp">翻譯</li>';
+    var tj = trLabel('ja'), te = trLabel('en');
+    if (!HAS_TR) html += li('bad', 'Chrome 內建翻譯：' + tj[1]);
+    else {
+      html += li(worst(tj[0], te[0]), 'Chrome 內建翻譯' + (engine() === 'chrome' ? NOW : ''));
+      html += sub(tj[0], '日文 → 中文：' + tj[1]);
+      html += sub(te[0], '英文 → 中文：' + te[1]);
+    }
     html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰') + (engine() === 'claude' ? NOW : ''));
     $('#checks').innerHTML = html;
     var need = HAS_TR && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable' || st.trState.ja === 'error' || st.trState.en === 'error');
@@ -910,7 +920,7 @@
     var asrNeed = SR && typeof SR.install === 'function' && (st.asrLocal.ja === 'downloadable' || st.asrLocal.en === 'downloadable');
     $('#prepAsr').hidden = !asrNeed;
   }
-  function li(cls, text) { return '<li class="' + cls + '">' + (cls === 'ok' ? '✓ ' : cls === 'bad' ? '✗ ' : '• ') + esc(text) + '</li>'; }
+  function li(cls, text) { var k = cls.split(' ')[0]; return '<li class="' + cls + '">' + (k === 'ok' ? '✓ ' : k === 'bad' ? '✗ ' : '• ') + esc(text) + '</li>'; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
   function updateStatus() {
