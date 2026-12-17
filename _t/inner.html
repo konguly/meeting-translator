@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>開會即時翻譯</title>
+<meta name="description" content="開會時把日文、英文即時翻成中文。語音辨識和翻譯都用 Chrome 內建功能，免費。">
+<meta name="theme-color" content="#2f6f5e">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/favicon-32.png" sizes="32x32">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<link rel="stylesheet" href="../app.css?v=36">
+</head>
+<body>
+<header id="top">
+  <div class="row1">
+    <div class="title"><img src="icons/icon-192.png" alt="" width="28" height="28"> 開會即時翻譯</div>
+    <div class="langs" role="group" aria-label="對方說的語言">
+      <button type="button" class="lang" data-lang="ja">日文</button>
+      <button type="button" class="lang" data-lang="en">英文</button>
+    </div>
+    <button type="button" id="mic" class="mic">🎤 開始</button>
+  </div>
+  <div id="status" class="status">準備中…</div>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+
+<main id="log" class="split">
+  <section id="srcPane" class="pane srcPane" aria-label="原文"><div class="pad"></div></section>
+  <div class="divider" id="divider"><span>↑ 原文　⇕ 拖曳調整　中文 ↓</span></div>
+  <section id="zhPane" class="pane zhPane" aria-live="polite" aria-label="中文翻譯"><div class="pad"></div></section>
+</main>
+<button type="button" id="toBottom" class="toBottom" hidden>↓ 最新</button>
+
+<footer id="tools">
+  <button type="button" id="fsDown" title="字小一點">A−</button>
+  <button type="button" id="fsUp" title="字大一點">A＋</button>
+  <label class="chk"><input type="checkbox" id="showSrc" checked> <span id="showSrcTxt">顯示原文</span></label>
+  <button type="button" id="asrBtn" title="切換聽打（語音辨識）方式">聽打：Chrome 內建</button>
+  <button type="button" id="engineBtn" title="切換翻譯方式">翻譯：Chrome 內建</button>
+  <button type="button" id="setupBtn">設定與檢查</button>
+  <span class="sp"></span>
+  <button type="button" id="copyBtn">複製全部</button>
+  <button type="button" id="dlBtn">下載文字檔</button>
+  <button type="button" id="clearBtn">清除</button>
+</footer>
+
+<div id="setup" class="setup" hidden>
+  <div class="panel">
+    <div class="phead"><b>設定與檢查</b><button type="button" id="setupClose" class="x" aria-label="關閉">✕</button></div>
+    <h3 id="checkTitle">這台電腦能不能用</h3>
+    <ul id="checks" class="checks"></ul>
+    <p class="btns no-ios">
+      <button type="button" id="prepTr" class="primary">下載翻譯模型（日、英）</button>
+      <button type="button" id="prepAsr">下載本機語音辨識</button>
+    </p>
+    <p class="note no-ios">翻譯模型第一次要下載，幾 GB，建議開會前先在家裡或辦公室網路下載好。下載完翻譯就在這台電腦上做，不會傳出去。<br>
+    語音辨識若顯示「Google 雲端」，代表聲音會送到 Google 轉成文字；可以按「下載本機語音辨識」試試看能不能改在電腦上做。</p>
+    <h3 id="asrTitle">語音辨識方式</h3>
+    <label class="eng no-ios"><input type="radio" name="asr" value="browser"> <b id="asrBrowserName">Chrome 內建</b> <span id="asrBrowserNote" class="note">免費。在這台電腦上用 Chrome 的語音辨識，講話時馬上出字。</span></label>
+    <label class="eng"><input type="radio" name="asr" value="openai"> <b>OpenAI 雲端辨識</b> <span id="oaNote" class="note">網頁自己錄音，每講完一段（或最多約 12 秒）送到 OpenAI 轉成文字，再翻成中文。不靠 Chrome 內建或 iPhone 內建的辨識，但字幕會慢幾秒，要付費。</span></label>
+    <div id="openaiBox" class="claudeBox" hidden>
+      <p class="note"><b>每個人用自己的 OpenAI API 金鑰。</b>和 Claude 金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
+      <label class="fld">你的 OpenAI API 金鑰
+        <span class="keyrow"><input type="password" id="okey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk- 開頭的金鑰"><button type="button" id="okeyShow">顯示</button></span>
+      </label>
+      <p id="okeySaved" class="note"></p>
+      <p class="btns"><button type="button" id="okeyTest">測試金鑰</button><button type="button" id="okeyChange">更換金鑰</button><button type="button" id="okeyDel">刪除金鑰</button></p>
+      <p id="okeyMsg" class="note"></p>
+      <p class="note">還沒有金鑰：打開 OpenAI 的 <a href="https://platform.openai.com/" target="_blank" rel="noopener">API Platform</a> 網站，註冊並儲值後，建立一把 API 金鑰，複製後貼到上面，再按「測試金鑰」。</p>
+      <p class="note">用的是 OpenAI 的 gpt-transcribe 模型，官方價格每分鐘聲音 0.0045 美元（一小時約 0.27 美元，約台幣 9 塊），只算送出去的聲音，安靜沒講話的時間不送。翻譯的 Claude 費用另外算。實際以 OpenAI 的帳單為準。</p>
+    </div>
+    <h3 id="engTitle">翻譯方式</h3>
+    <label class="eng no-ios"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
+    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">送到 Claude 翻成中文，手機、平板也能用。每句講完約一兩秒出中文，要付費。</span></label>
+    <div id="claudeBox" class="claudeBox" hidden>
+      <p class="note"><b>每個人用自己的 API 金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到你的金鑰，費用也各自記在自己的帳戶。</p>
+      <label class="fld">你的 Claude API 金鑰
+        <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk-ant- 開頭的金鑰"><button type="button" id="keyShow">顯示</button></span>
+      </label>
+      <p id="keySaved" class="note"></p>
+      <label class="fld">模型
+        <select id="cmodel">
+          <option value="claude-haiku-5-5">Haiku 5.5（快、便宜，建議）</option>
+          <option value="claude-sonnet-5-5">Sonnet 5.5（比較準、比較貴）</option>
+        </select>
+      </label>
+      <p class="btns"><button type="button" id="keyTest">測試金鑰</button><button type="button" id="keyChange">更換金鑰</button><button type="button" id="keyDel">刪除金鑰</button></p>
+      <p id="keyMsg" class="note"></p>
+      <p class="note">還沒有金鑰：用電腦或手機打開 Anthropic 的 <a href="https://platform.claude.com/" target="_blank" rel="noopener">Claude Console</a> 網站，註冊並儲值後，到「<a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">API Keys</a>」建立一把金鑰，複製後貼到上面，再按「測試金鑰」。</p>
+      <p class="note">翻譯時直接從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；估計一場一小時的會議，Haiku 大約幾塊台幣，Sonnet 大約幾十塊，實際以 Anthropic Console 的帳單為準。</p>
+    </div>
+    <h3>詞彙表</h3>
+    <p class="note">人名、公司名、產品名翻錯時，在這裡寫固定譯法，一行一個，格式「原文 = 中文」。例如：<br>Tanaka = 田中<br>エムテック = M-Tech</p>
+    <textarea id="glossary" rows="6" spellcheck="false" placeholder="Tanaka = 田中"></textarea>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script>Object.defineProperty(navigator,"userAgent",{value:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1"});if(location.hash==="#k"){localStorage.setItem("mt.okey","sk-o-test-000");localStorage.setItem("mt.ckey","sk-ant-test-000");}</script>
+<script>
+// 8 秒後程式還沒啟動，就顯示提示（舊瀏覽器看不懂新語法時，畫面不會空白沒說明）
+setTimeout(function(){
+  if (window.APP_READY) return;
+  var b = document.getElementById('banner');
+  b.hidden = false;
+  b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
+}, 8000);
+</script>
+<script src="../app.js?v=36"></script>
+</body>
+</html>

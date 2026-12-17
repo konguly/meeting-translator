@@ -10,6 +10,9 @@
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   var HAS_TR = typeof self.Translator !== 'undefined';
   var IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // iPhone：聽打固定用 OpenAI 雲端辨識、翻譯固定用 Claude 雲端翻譯，畫面精簡
+  if (IS_IOS) document.documentElement.classList.add('ios');
+  var SET = IS_IOS ? '設定' : '設定與檢查';
   var MODELS = {
     'claude-haiku-5-5': 'Haiku 5.5（快、便宜）',
     'claude-sonnet-5-5': 'Sonnet 5.5（比較準、比較貴）'
@@ -53,7 +56,7 @@
     var t = $('#toast'); t.textContent = msg; t.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 2500);
   }
-  function setStatus(msg) { $('#status').textContent = msg; }
+  function setStatus(msg, one) { var e = $('#status'); e.textContent = msg; e.classList.toggle('one', !!one); }
   function banner(html) { var b = $('#banner'); if (!html) { b.hidden = true; return; } b.innerHTML = html; b.hidden = false; }
   function hhmmss(t) { var d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
@@ -130,7 +133,7 @@
   }
   /* ---------- 翻譯引擎：Chrome 內建 / Claude ---------- */
   function engine() {
-    if (!HAS_TR) return 'claude';
+    if (!HAS_TR || IS_IOS) return 'claude';
     return load('engine', 'chrome') === 'claude' ? 'claude' : 'chrome';
   }
   function claudeModel() { var m = load('cmodel', 'claude-haiku-5-5'); return MODELS[m] ? m : 'claude-haiku-5-5'; }
@@ -308,12 +311,12 @@
   }
   function claudeErrText(e) {
     var A = window.AnthropicSDK;
-    if (e && e.message === 'no-key') return '（請先按「設定與檢查」填 Claude API 金鑰）';
+    if (e && e.message === 'no-key') return '（請先按「' + SET + '」填 Claude API 金鑰）';
     if (e && e.message === 'sdk-load') return '（Claude 元件下載失敗，請檢查網路後重新整理）';
     if (e && e.refusal) return '（Claude 沒有翻這句）';
     if (e && e.notZh) return '（這段沒翻成中文，請再說一次）';
     if (A) {
-      if (e instanceof A.AuthenticationError) return '（Claude 金鑰不對，請到「設定與檢查」重新填）';
+      if (e instanceof A.AuthenticationError) return '（Claude 金鑰不對，請到「' + SET + '」重新填）';
       if (e instanceof A.PermissionDeniedError) return '（這把金鑰沒有權限使用這個模型）';
       if (e instanceof A.RateLimitError) return '（Claude 一時太忙，這句沒翻到）';
       if (e instanceof A.PaymentRequiredError) return '（Anthropic 帳戶額度不足，請到 Console 加值）';
@@ -644,7 +647,7 @@
   var OA_PRICE = 0.0045;               // 美元／每分鐘聲音（OpenAI 官方價格）
   var CR = 16000;                      // 送出去的取樣率
   var HALLU = /^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしくお願いします|お願いします)?|お疲れ様でした|thank you( so much)? for watching|thanks for watching|subtitles by.*|字幕.*|\.+|…+)[。.!！\s]*$/i;
-  function asrMode() { return load('asr', 'browser') === 'openai' ? 'openai' : 'browser'; }
+  function asrMode() { return IS_IOS || load('asr', 'browser') === 'openai' ? 'openai' : 'browser'; }
   function oaKey() { return (load('okey', '') || '').trim(); }
   var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
              noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja',
@@ -786,7 +789,7 @@
     });
   }
   function oaErrText(e) {
-    if (e.status === 401) return 'OpenAI 金鑰不對，請到「設定與檢查」更換';
+    if (e.status === 401) return 'OpenAI 金鑰不對，請到「' + SET + '」更換';
     if (e.status === 429 && /quota|billing/i.test(e.message + ' ' + (e.code || ''))) return 'OpenAI 帳戶額度用完了，請到 OpenAI 網站儲值';
     if (e.status === 429) return 'OpenAI 太忙或送太快，這段沒辨識到';
     if (!e.status) return '連不上 OpenAI，這段沒辨識到';
@@ -896,6 +899,11 @@
     function sub(cls, text) { return li(cls + ' sub', text); }
     function worst(a, b) { return a === 'bad' || b === 'bad' ? 'bad' : a === 'mid' || b === 'mid' ? 'mid' : 'ok'; }
     // 聽打
+    if (IS_IOS) {
+      html += '<li class="grp">聽打</li>' + li(oaKey() ? 'ok' : 'mid', 'OpenAI 雲端辨識：' + (oaKey() ? '已填金鑰' : '還沒填金鑰'));
+      html += '<li class="grp">翻譯</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰'));
+      $('#checks').innerHTML = html; return;
+    }
     html += '<li class="grp">聽打</li>';
     html += li(SR ? 'ok' : 'bad', (IS_IOS ? 'iPhone' : 'Chrome') + ' 內建語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome') + (SR && asrMode() !== 'openai' ? NOW : ''));
     if (SR) ['ja', 'en'].forEach(function (l) {
@@ -923,8 +931,17 @@
   function li(cls, text) { var k = cls.split(' ')[0]; return '<li class="' + cls + '">' + (k === 'ok' ? '✓ ' : k === 'bad' ? '✗ ' : '• ') + esc(text) + '</li>'; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
+  function usd$(x) { return money(x).replace('US$', '$'); }
   function updateStatus() {
     var L = LANGS[st.src].label;
+    if (IS_IOS) {   // iPhone：一行就好
+      var miss = [oaKey() ? '' : 'OpenAI', claudeKey() ? '' : 'Claude'].filter(Boolean);
+      var a = cl.sentSec / 60 * OA_PRICE, s = (st.running ? '正在聽' : '') + L + '｜';
+      if (miss.length) s += '還沒填 ' + miss.join('、') + ' 金鑰';
+      else if (!cl.sentSec && !cu.calls) s += st.running ? '等對方講話' : '按開始';
+      else s += '辨識 ' + usd$(a) + '・翻譯 ' + usd$(cu.usd) + '・合計 ' + usd$(a + cu.usd);
+      setStatus(s, true); return;
+    }
     var t = trLabel(st.src);
     var parts = [];
     if (st.running) parts.push('正在聽' + L + (cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : st.rec && st.rec._local ? '（本機辨識）' : ''));
@@ -938,11 +955,11 @@
   }
   function checkBrowser() {
     if (asrMode() === 'openai' && !oaKey()) {
-      banner('已選 OpenAI 雲端辨識。請先按下方「設定與檢查」，填入你的 OpenAI API 金鑰。');
+      banner(IS_IOS ? 'iPhone 用 OpenAI 雲端辨識聽打。請先按下方「設定」，填入你的 OpenAI API 金鑰。' : '已選 OpenAI 雲端辨識。請先按下方「設定與檢查」，填入你的 OpenAI API 金鑰。');
     } else if (!SR && asrMode() !== 'openai') {
       banner('這個瀏覽器沒有語音辨識功能。請用電腦版 Chrome、Android 的 Chrome，或 iPhone 的 Safari（iOS 14.5 以上）打開。');
     } else if (engine() === 'claude' && !claudeKey()) {
-      banner((HAS_TR ? '' : '這台裝置沒有 Chrome 內建翻譯，所以用 Claude 雲端翻譯。') + '請先按下方「設定與檢查」，填入你的 Claude API 金鑰。');
+      banner((HAS_TR || IS_IOS ? '' : '這台裝置沒有 Chrome 內建翻譯，所以用 Claude 雲端翻譯。') + '請先按下方「' + SET + '」，填入你的 Claude API 金鑰。');
     } else banner('');
   }
 
@@ -1174,6 +1191,10 @@
   gEl.addEventListener('input', function () { store('gloss', gEl.value); parseGloss(gEl.value); });
 
   /* ---------- 啟動 ---------- */
+  if (IS_IOS) {   // iPhone：短一點的字，排成一行
+    $('#setupBtn').textContent = '設定'; $('#copyBtn').textContent = '複製'; $('#dlBtn').textContent = '下載'; $('#showSrcTxt').textContent = '原文';
+    $('#checkTitle').textContent = '這台 iPhone 能不能用'; $('#asrTitle').textContent = '語音辨識'; $('#engTitle').textContent = '翻譯'; $('#oaNote').textContent = '網頁自己錄音，每講完一段（或最多約 12 秒）送到 OpenAI 轉成文字，再翻成中文。字幕會慢幾秒，要付費。';
+  }
   layoutSplit();
   renderKeySaved();
   renderEngine();
