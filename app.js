@@ -621,7 +621,8 @@
   function startCloud() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { stopAll('這個瀏覽器不能錄音'); return; }
     var AC = window.AudioContext || window.webkitAudioContext;
-    var ctx = new AC();
+    var ctx = (cl.preCtx && cl.preCtx.state !== 'closed') ? cl.preCtx : new AC();
+    cl.preCtx = null;
     cl.ctx = ctx; cl.on = true; cl.lang = st.src;
     if (ctx.state === 'suspended') ctx.resume();
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
@@ -913,7 +914,10 @@
   Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) {
     b.addEventListener('click', function () { setSrc(b.getAttribute('data-lang'), true); });
   });
-  $('#mic').addEventListener('click', function () { if (st.running) stopAll(); else startAll(); });
+  $('#mic').addEventListener('click', function () {
+    if (st.swT) { clearTimeout(st.swT); st.swT = null; if (cl.preCtx) { try { cl.preCtx.close(); } catch (e) {} cl.preCtx = null; } return; } // 切換中按停止
+    if (st.running) stopAll(); else startAll();
+  });
   document.addEventListener('keydown', function (e) {
     if (e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT')) return;
     if (e.key === 'j' || e.key === 'J') setSrc('ja', true);
@@ -1060,7 +1064,14 @@
     if (m === 'openai' && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (m === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識'); return; }
     toast('改用' + (m === 'openai' ? ' OpenAI 雲端辨識' : (IS_IOS ? '內建語音辨識' : ' Chrome 語音辨識')));
-    if (was) startAll();
+    if (!was) return;
+    if (!IS_IOS) { startAll(); return; }
+    // iPhone：等上一個收音真的放掉麥克風再開；錄音要用的聲音元件趁這次點按先開好，Safari 才不會擋
+    if (m === 'openai') {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      try { cl.preCtx = new AC(); if (cl.preCtx.state === 'suspended') cl.preCtx.resume(); } catch (e) { cl.preCtx = null; }
+    }
+    st.swT = setTimeout(function () { st.swT = null; startAll(); }, 400);
   }
   function renderAsr() {
     var m = asrMode();
