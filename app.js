@@ -303,7 +303,7 @@
   }
 
   // 排隊翻譯。Chrome 內建：一次一句，講到一半每 0.5 秒重翻。
-  // Claude：最多同時 3 句；講到一半不重翻（省錢），只有一直講不停時每 5 秒先翻一次。
+  // Claude：最多同時 3 句；講到一半先出暫時翻譯（Haiku 每 2 秒、Sonnet 每 5 秒最多一次），定稿後再蓋掉。
   var finalsQ = [], inflight = 0;
   function maxInflight() { return engine() === 'claude' ? 3 : 1; }
   function nextJob() {
@@ -311,7 +311,9 @@
     var c = st.cur;
     if (!c || !c.dirty || !c.src || c.src === c.zhFor || c.busy) return null;
     if (engine() === 'claude') {
-      if (c.src.length < 30 || Date.now() - (c.lastAsk || c.t) < 5000) return null;
+      // 暫時翻譯：Haiku 最快每 2 秒一次，Sonnet 比較貴，最快每 5 秒一次
+      var gap = claudeModel() === 'claude-sonnet-5-5' ? 5000 : 2000;
+      if (c.src.length < (c.lang === 'en' ? 12 : 6) || Date.now() - (c.lastAsk || 0) < gap) return null;
       c.lastAsk = Date.now();
     }
     c.dirty = false;
@@ -435,7 +437,8 @@
     }
     s.srcEl.classList.toggle('live', !s.final);
     s.srcEl.querySelector('.meta').textContent = hhmmss(s.t);
-    s.srcEl.querySelector('.tx').textContent = s.src;
+    var wait = s === st.cur && cl.pendingN > 0;
+    s.srcEl.querySelector('.tx').textContent = wait ? (s.src ? s.src + ' 🎧…' : '🎧 辨識中…') : s.src;
     var zh = s.zhEl, cls = 'ln';
     if (s.err) { zh.textContent = s.err; cls += ' wait'; }
     else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); }
@@ -450,32 +453,72 @@
     zhPane.innerHTML = '<div class="pad"></div><div class="empty">翻好的中文會出現在下面這一半，新的字從最下面出現往上推。</div>';
   }
 
-  var lastFinal = { text: '', at: 0 };
-  function commitFinal(text) {
+  /* ---------- 斷句：看句尾才定稿 ----------
+     辨識給的一段字先放進「這一句」（st.cur），講到句尾（。？！、です／ます結尾、英文句號）才定稿送翻譯；
+     沒有句尾的話，停頓超過 HOLD_MS 也會定稿。講話途中先用暫時字幕，定稿後再用完整翻譯蓋掉。 */
+  var HOLD_MS = 1200;
+  var JA_END = /([。．？！?!]|(です|ます|ました|ません|でした|ましょう|でしょう|ください|ございます|ございました|ませんでした)(か|ね|よ|よね)?)$/;
+  var EN_END = /[.?!。？！]["'”’)\]]?$/;
+  function endsSentence(lang, t) { t = (t || '').trim(); return lang === 'en' ? EN_END.test(t) : JA_END.test(t); }
+  function tooLong(lang, t) { return lang === 'en' ? t.split(/\s+/).length >= 35 : t.length >= 100; }
+  function joinTx(lang, a, b) { if (!a) return b || ''; if (!b) return a; return lang === 'en' ? a + ' ' + b : a + b; }
+  function touch() { st.lastAct = Date.now(); }
+  function curSeg(lang) {
+    if (!st.cur) { st.cur = newSeg(lang || st.src); st.cur.base = ''; st.cur.live = ''; }
+    return st.cur;
+  }
+  function updCur() {
+    var c = st.cur; if (!c) return;
+    var t = joinTx(c.lang, c.base, c.live);
+    if (t !== c.src) { c.src = t; c.dirty = true; }
+    if (!c.src && !cl.pendingN) { removeSeg(c); st.cur = null; return; }
+    renderSeg(c);
+  }
+  var lastPiece = { text: '', at: 0 };
+  // 一段確定的字：Chrome 的 isFinal、iPhone 停下來時的字、雲端辨識回來的一段
+  function addPiece(text, lang) {
     text = (text || '').trim();
-    if (text && text === lastFinal.text && Date.now() - lastFinal.at < 4000) { // iPhone 有時同一句會送兩次
-      if (st.cur && st.cur.src === text) { removeSeg(st.cur); st.cur = null; }
+    var c = st.cur;
+    if (!text || (text === lastPiece.text && Date.now() - lastPiece.at < 4000)) { // iPhone 有時同一句會送兩次
+      if (c) { c.live = ''; updCur(); }
       return;
     }
-    if (text) lastFinal = { text: text, at: Date.now() };
-    var s = st.cur;
-    st.cur = null;
-    if (!text) { if (s) removeSeg(s); return; }
-    if (!s) s = newSeg();
-    s.src = text; s.final = true; s.dirty = false;
-    renderSeg(s);
-    finalsQ.push(s);
-    pump();
+    lastPiece = { text: text, at: Date.now() };
+    if (c && lang && c.lang !== lang) { finalizeCur(); c = null; }
+    c = curSeg(lang);
+    c.base = joinTx(c.lang, c.base, text); c.live = '';
+    if (!cl.on) touch();
+    updCur();
+    if (endsSentence(c.lang, c.base) || tooLong(c.lang, c.base)) finalizeCur();
   }
   function setInterim(text) {
     text = (text || '').trim();
-    if (!text) return;
-    if (!st.cur) st.cur = newSeg();
-    if (st.cur.src === text) return;
-    st.cur.src = text; st.cur.dirty = true;
-    renderSeg(st.cur);
+    if (!text && !st.cur) return;
+    var c = curSeg();
+    if (c.live === text) return;
+    c.live = text;
+    if (text) touch();
+    updCur();
   }
-  function flushInterim() { if (st.cur && st.cur.src) commitFinal(st.cur.src); else st.cur = null; }
+  function flushInterim() { if (st.cur && st.cur.live) addPiece(st.cur.live, st.cur.lang); }
+  function finalizeCur() {
+    var c = st.cur; st.cur = null;
+    if (!c) return;
+    var text = joinTx(c.lang, c.base, c.live).trim();
+    if (!text) { removeSeg(c); return; }
+    c.src = text; c.final = true; c.dirty = false;
+    renderSeg(c);
+    finalsQ.push(c);
+    pump();
+  }
+  setInterval(function () {
+    var c = st.cur;
+    if (!c || cl.pendingN) return;
+    if (!st.running) { flushInterim(); finalizeCur(); return; }
+    if (!c.base || c.live) return;
+    if (cl.on && cl.speechMs >= 250) return;   // 雲端：還在講
+    if (Date.now() - (st.lastAct || 0) >= HOLD_MS) finalizeCur();
+  }, 200);
 
   /* ---------- 存檔（重新整理也不會不見） ---------- */
   var saveTimer = null;
@@ -523,7 +566,7 @@
       var interim = '';
       for (var i = e.resultIndex; i < e.results.length; i++) {
         var res = e.results[i];
-        if (res.isFinal) commitFinal(res[0].transcript);
+        if (res.isFinal) addPiece(res[0].transcript);
         else interim += res[0].transcript;
       }
       setInterim(interim);
@@ -571,7 +614,8 @@
   function asrMode() { return load('asr', 'browser') === 'openai' ? 'openai' : 'browser'; }
   function oaKey() { return (load('okey', '') || '').trim(); }
   var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
-             noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja' };
+             noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja',
+             seq: 0, nextApply: 0, results: {}, pendingN: 0 };
   var FRAME_MS = 85;
 
   function startCloud() {
@@ -629,7 +673,7 @@
     var speaking = rms > Math.max(0.008, cl.noise * 3);
     cl.buf.push({ d: downsample(x, rate), rms: rms, sp: speaking });
     cl.bufLen += FRAME_MS;
-    if (speaking) { cl.speechMs += FRAME_MS; cl.silenceMs = 0; } else cl.silenceMs += FRAME_MS;
+    if (speaking) { cl.speechMs += FRAME_MS; cl.silenceMs = 0; touch(); } else cl.silenceMs += FRAME_MS;
 
     if (cl.speechMs < 250) {
       // 還沒開始講：只留最後約 0.5 秒，當作開頭，免得第一個字被切掉
@@ -661,10 +705,11 @@
     var n = 0; frames.forEach(function (f) { n += f.d.length; });
     var pcm = new Float32Array(n), o = 0;
     frames.forEach(function (f) { pcm.set(f.d, o); o += f.d.length; });
-    var seg = newSeg(cl.lang);
-    seg.src = '🎧 辨識中…'; seg.pending = true;
-    renderSeg(seg);
-    cl.q.push({ seg: seg, wav: wavBlob(pcm), sec: n / CR, lang: cl.lang });
+    if (st.cur && st.cur.lang !== cl.lang && !cl.pendingN) finalizeCur();
+    curSeg(cl.lang);
+    cl.pendingN++;
+    renderSeg(st.cur);
+    cl.q.push({ id: cl.seq++, wav: wavBlob(pcm), sec: n / CR, lang: cl.lang });
     pumpCloud();
   }
   function wavBlob(f) {
@@ -677,11 +722,11 @@
     return new Blob([b], { type: 'audio/wav' });
   }
   // 前面幾句的原文當作提示，讓接起來的字比較連貫
-  function prevText(seg) {
-    var out = '';
-    for (var i = st.segs.indexOf(seg) - 1; i >= 0 && out.length < 200; i--) {
+  function prevText(lang) {
+    var out = st.cur && st.cur.lang === lang ? (st.cur.base || '') : '';
+    for (var i = st.segs.length - 1; i >= 0 && out.length < 200; i--) {
       var s = st.segs[i];
-      if (s.lang === seg.lang && s.final && !s.pending && !s.noAsr) out = s.src + ' ' + out;
+      if (s.lang === lang && s.final && !s.noAsr) out = s.src + ' ' + out;
     }
     return out.trim().slice(-200);
   }
@@ -691,7 +736,7 @@
     fd.append('model', OA_MODEL);
     var used = cl.langField;
     if (used === 'languages') fd.append('languages[]', job.lang); else fd.append('language', job.lang);
-    var p = prevText(job.seg); if (p) fd.append('prompt', p);
+    var p = prevText(job.lang); if (p) fd.append('prompt', p);
     fd.append('response_format', 'json');
     return fetch('https://api.openai.com/v1/audio/transcriptions', {
       method: 'POST', headers: { 'Authorization': 'Bearer ' + key }, body: fd
@@ -717,23 +762,34 @@
     while (cl.inflight < 3 && cl.q.length) runCloud(cl.q.shift());
   }
   function runCloud(job) {
-    var seg = job.seg, key = oaKey();
-    if (!key) { seg.pending = false; seg.noAsr = true; seg.src = '（還沒填 OpenAI 金鑰，這段沒辨識）'; seg.final = true; seg.done = true; seg.err = '（沒有翻譯）'; renderSeg(seg); return; }
+    var key = oaKey();
+    if (!key) { cl.results[job.id] = { err: '還沒填 OpenAI 金鑰，這段沒辨識', lang: job.lang }; applyCloud(); return; }
     cl.inflight++;
     transcribe(job, key).then(function (text) {
       cl.sentSec += job.sec;
       text = (text || '').trim();
-      seg.pending = false;
-      if (!text || (HALLU.test(text) && job.sec < 8)) { removeSeg(seg); return; }
-      seg.src = text; seg.final = true; seg.dirty = false;
-      renderSeg(seg);
-      finalsQ.push(seg); pump();
+      if (HALLU.test(text) && job.sec < 8) text = '';
+      cl.results[job.id] = { text: text, lang: job.lang };
     }).catch(function (e) {
       var m = oaErrText(e);
-      seg.pending = false; seg.noAsr = true; seg.src = '（' + m + '）'; seg.final = true; seg.done = true; seg.err = '（沒有翻譯）';
-      renderSeg(seg);
+      cl.results[job.id] = { err: m, lang: job.lang };
       if (e.status === 401 || (e.status === 429 && /額度/.test(m))) stopAll(m);
-    }).then(function () { cl.inflight--; pumpCloud(); updateStatus(); });
+    }).then(function () { cl.inflight--; applyCloud(); pumpCloud(); updateStatus(); });
+  }
+  // 雲端辨識的結果照錄音順序接上去（同時送出好幾段，回來的順序可能不一樣）
+  function applyCloud() {
+    while (Object.prototype.hasOwnProperty.call(cl.results, cl.nextApply)) {
+      var r = cl.results[cl.nextApply]; delete cl.results[cl.nextApply];
+      cl.nextApply++; cl.pendingN = Math.max(0, cl.pendingN - 1);
+      if (r.err) {
+        finalizeCur();
+        var e = newSeg(r.lang); e.noAsr = true; e.src = '（' + r.err + '）'; e.final = true; e.done = true; e.err = '（沒有翻譯）';
+        renderSeg(e);
+      } else if (r.text) {
+        addPiece(r.text, r.lang);
+      }
+    }
+    updCur();
   }
   function cloudCost() {
     var min = cl.sentSec / 60, usd = min * OA_PRICE;
@@ -760,6 +816,7 @@
     flushInterim();
     if (r) { try { r.stop(); } catch (e) {} }
     stopCloud();
+    if (!cl.pendingN) finalizeCur();
     $('#mic').classList.remove('on'); $('#mic').textContent = '🎤 開始';
     if (st.wake) { try { st.wake.release(); } catch (e) {} st.wake = null; }
     if (msg) { setStatus(msg); toast(msg); } else updateStatus();
@@ -767,7 +824,7 @@
   function restartRec() {
     if (cl.on) { cutClip(true); cl.lang = st.src; return; }
     var r = st.rec; st.rec = null;
-    flushInterim();
+    flushInterim(); finalizeCur();
     if (r) { try { r.abort(); } catch (e) {} }
     checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
   }
@@ -905,7 +962,7 @@
       return;
     }
     clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
-    st.segs = []; st.cur = null; finalsQ = [];
+    st.segs = []; st.cur = null; finalsQ = []; lastPiece = { text: '', at: 0 };
     store('log', []); showEmpty(); toast('已清除');
   });
 
