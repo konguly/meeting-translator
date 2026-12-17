@@ -118,3 +118,7 @@ button[hidden]{display:none!important}
 .ios footer label.chk{flex:0 0 auto;font-size:15px;white-space:nowrap}
 .ios footer .sp{display:none}
 .status.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 空白時的說明：上下兩段一樣大小，各自在自己那一半的正中間 */
+.pane:has(> .empty) > .pad{display:none}
+.pane > .empty{margin:auto 0;padding:0 12px;font-size:16px;line-height:1.8;color:var(--muted)}
+.empty .nw{white-space:nowrap}

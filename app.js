@@ -474,8 +474,8 @@
     if (s2) zhPane.scrollTop = zhPane.scrollHeight;
   }
   function showEmpty() {
-    srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好對方說的語言（日文或英文），按「🎤 開始」。<br>聽到的原文會出現在上面這一半。</div>';
-    zhPane.innerHTML = '<div class="pad"></div><div class="empty">翻好的中文會出現在下面這一半，新的字從最下面出現往上推。</div>';
+    srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡</div>';
+    zhPane.innerHTML = '<div class="pad"></div><div class="empty">中文翻譯會出現在這裡</div>';
   }
 
   /* ---------- 斷句：看句尾才定稿 ----------

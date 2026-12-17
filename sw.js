@@ -1,6 +1,6 @@
 // 離線快取：網頁檔一律先上網拿最新的，離線才用存下來的。改檔時把 VERSION 加一。
-const VERSION = 'mt-v36';
-const SHELL = ['./', 'index.html', 'app.css?v=36', 'app.js?v=36', 'manifest.webmanifest',
+const VERSION = 'mt-v37';
+const SHELL = ['./', 'index.html', 'app.css?v=37', 'app.js?v=37', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
