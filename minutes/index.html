@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>會後會議紀錄</title>
+<meta name="description" content="開會錄音丟進來，分出誰講了什麼、哪一方，再整理成中文會議紀錄。">
+<meta name="theme-color" content="#2f6f5e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css?v=1">
+</head>
+<body>
+<header id="top">
+  <div class="row1">
+    <div class="title"><img src="icons/icon-192.png" alt="" width="28" height="28"> 會後會議紀錄</div>
+    <button type="button" id="histBtn" class="hbtn">紀錄</button>
+    <button type="button" id="setupBtn" class="hbtn">設定</button>
+  </div>
+  <div id="status" class="status">準備中…</div>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+
+<main>
+  <!-- 1. 會議資料 -->
+  <section class="card" id="s1">
+    <h2><span class="no">1</span>會議資料 <span class="opt">（可以開完會再填，填了辨識和紀錄會更準）</span></h2>
+    <div class="grid2">
+      <label class="fld">會議名稱<input type="text" id="mTitle" placeholder="例如：與 M-Tech 交期檢討"></label>
+      <label class="fld">日期<input type="date" id="mDate"></label>
+    </div>
+    <label class="fld">與會者（一行一方，寫哪一方和名字）
+      <textarea id="mPeople" rows="3" spellcheck="false" placeholder="我方：Jason、王經理&#10;客戶：田中、佐藤"></textarea>
+    </label>
+    <label class="fld">議程、專有名詞（公司名、產品名、型號，用逗號或換行分開）
+      <textarea id="mTerms" rows="2" spellcheck="false" placeholder="M-Tech、VT-200、交期、樣品"></textarea>
+    </label>
+    <div class="grid2">
+      <label class="fld">大家講的語言
+        <select id="mLang">
+          <option value="">自動判斷（混著講也可以）</option>
+          <option value="ja">日文</option>
+          <option value="en">英文</option>
+          <option value="zh">中文</option>
+        </select>
+      </label>
+      <label class="fld">大約幾個人講話
+        <select id="mCount">
+          <option value="">不確定</option>
+          <option>2</option><option>3</option><option>4</option><option>5</option><option>6</option>
+          <option>7</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <!-- 2. 錄音 -->
+  <section class="card" id="s2">
+    <h2><span class="no">2</span>錄音</h2>
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab" data-src="mic">🎤 實體會議錄音</button>
+      <button type="button" class="tab" data-src="screen">💻 線上會議錄音</button>
+      <button type="button" class="tab" data-src="file">📁 上傳錄音檔</button>
+    </div>
+    <div class="pane" data-src="mic">
+      <p class="note">把手機或電腦放在桌子中間，按開始。開會時請保持這個網頁開著、螢幕不要關。</p>
+    </div>
+    <div class="pane" data-src="screen">
+      <p class="note">用電腦版 Chrome 或 Edge。按開始後會問要分享哪裡：</p>
+      <ul class="note tight">
+        <li>Teams、Zoom 用<b>桌面程式</b>開會：選「整個螢幕」，並勾選「同時分享系統音訊」（Windows 才有）。</li>
+        <li>用<b>瀏覽器</b>開會：選那個會議分頁，並勾選「同時分享分頁音訊」。</li>
+      </ul>
+      <p class="note">網頁只錄聲音，不錄畫面。對方的聲音從電腦錄，你的聲音從麥克風錄。戴耳機比較好，喇叭的聲音才不會被麥克風再錄一次。</p>
+      <p class="note" id="screenNo" hidden>這台裝置不能錄電腦的聲音。線上會議請用電腦版 Chrome 打開這一頁。</p>
+    </div>
+    <div class="pane" data-src="file">
+      <p class="note">手機錄音 App、Teams 或 Zoom 的錄影檔都可以（m4a、mp3、wav、mp4…），影片也可以，只會用到聲音。</p>
+      <p class="btns"><label class="filebtn">選擇檔案<input type="file" id="fileIn" accept="audio/*,video/*,.m4a,.mp3,.wav,.mp4,.webm,.ogg,.aac,.flac,.mov"></label></p>
+    </div>
+    <div id="recBox" class="recBox">
+      <button type="button" id="recBtn" class="big">● 開始錄音</button>
+      <span id="recTime" class="recTime">00:00:00</span>
+      <span class="meter"><span id="meterBar"></span></span>
+    </div>
+    <p class="note consent">錄音前請先告知與會者並取得同意。</p>
+    <div id="audioBox" hidden>
+      <p id="audioInfo" class="ainfo"></p>
+      <audio id="player" controls preload="metadata"></audio>
+      <p class="btns">
+        <button type="button" id="asrBtn" class="primary">分出講者並轉成文字</button>
+        <button type="button" id="dlAudio">下載錄音檔</button>
+        <button type="button" id="dropAudio">換一個錄音</button>
+      </p>
+      <p id="asrNote" class="note"></p>
+    </div>
+  </section>
+
+  <!-- 3. 誰是誰 -->
+  <section class="card" id="s3" hidden>
+    <h2><span class="no">3</span>誰是誰</h2>
+    <p class="note">每位講者填名字、選哪一方。按 ▶ 聽一小段確認是誰。同一個人被分成兩個時，名字填一樣就會合在一起。</p>
+    <div id="spk" class="spk"></div>
+    <details id="txBox">
+      <summary>逐字稿（點某一句前面的名字可以改成別人）</summary>
+      <div id="tx" class="tx"></div>
+    </details>
+  </section>
+
+  <!-- 4. 會議紀錄 -->
+  <section class="card" id="s4" hidden>
+    <h2><span class="no">4</span>會議紀錄</h2>
+    <p class="btns"><button type="button" id="genBtn" class="primary">整理成會議紀錄</button>
+      <span id="genNote" class="note"></span></p>
+    <textarea id="minutes" rows="18" spellcheck="false" placeholder="按「整理成會議紀錄」後會出現在這裡，可以直接修改。"></textarea>
+    <p class="btns">
+      <button type="button" id="copyBtn">複製紀錄</button>
+      <button type="button" id="dlMin">下載紀錄</button>
+      <button type="button" id="dlTx">下載逐字稿</button>
+    </p>
+    <p class="note">內容是 AI 整理的，送出前請自己再看一次，尤其是名字、數字、日期和誰負責。</p>
+  </section>
+</main>
+
+<!-- 設定 -->
+<div id="setup" class="overlay" hidden>
+  <div class="panel">
+    <div class="phead"><b>設定</b><button type="button" class="x" data-close="setup" aria-label="關閉">✕</button></div>
+    <p class="note"><b>每個人用自己的金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到，費用也記在自己的帳戶。</p>
+
+    <h3>分講者、轉文字：ElevenLabs</h3>
+    <div class="box">
+      <label class="fld">你的 ElevenLabs API 金鑰
+        <span class="keyrow"><input type="password" id="ekey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk_ 開頭的金鑰"><button type="button" class="show" data-for="ekey">顯示</button></span>
+      </label>
+      <p id="ekeySaved" class="note"></p>
+      <p class="btns"><button type="button" id="ekeyTest">測試金鑰</button><button type="button" id="ekeyChange">更換金鑰</button><button type="button" id="ekeyDel">刪除金鑰</button></p>
+      <p id="ekeyMsg" class="note"></p>
+      <p class="note">還沒有金鑰：打開 <a href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noopener">ElevenLabs 的 API Keys</a> 頁面，註冊後建立一把金鑰（權限至少要開「Speech to Text」），複製後貼到上面，再按「測試金鑰」。</p>
+      <p class="note">用 Scribe v3 模型。官方價格每小時錄音 0.20 美元（約台幣 6～7 元），分講者不另外收費；有填「議程、專有名詞」時每小時多 0.05 美元。安靜的時間也算錢。實際以 ElevenLabs 的帳單為準。</p>
+    </div>
+
+    <h3>整理會議紀錄：Claude</h3>
+    <div class="box">
+      <label class="fld">你的 Claude API 金鑰（和「開會即時翻譯」共用同一把）
+        <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk-ant- 開頭的金鑰"><button type="button" class="show" data-for="ckey">顯示</button></span>
+      </label>
+      <p id="ckeySaved" class="note"></p>
+      <label class="fld">模型
+        <select id="cmodel">
+          <option value="claude-sonnet-5-5">Sonnet 5.5（比較準，建議）</option>
+          <option value="claude-haiku-5-5">Haiku 5.5（便宜）</option>
+        </select>
+      </label>
+      <p class="btns"><button type="button" id="ckeyTest">測試金鑰</button><button type="button" id="ckeyChange">更換金鑰</button><button type="button" id="ckeyDel">刪除金鑰</button></p>
+      <p id="ckeyMsg" class="note"></p>
+      <p class="note">還沒有金鑰：打開 Anthropic 的 <a href="https://platform.claude.com/" target="_blank" rel="noopener">Claude Console</a>，註冊並儲值後，到「<a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">API Keys</a>」建立一把金鑰。一場兩小時的會議，Sonnet 大約 0.1～0.3 美元，Haiku 不到 0.02 美元。</p>
+    </div>
+
+    <h3>有哪幾方</h3>
+    <p class="note">一行一個，第一個是你自己這一方。</p>
+    <textarea id="sides" rows="4" spellcheck="false"></textarea>
+    <p class="note" id="verNote"></p>
+  </div>
+</div>
+
+<!-- 之前的會議 -->
+<div id="hist" class="overlay" hidden>
+  <div class="panel">
+    <div class="phead"><b>之前的會議</b><button type="button" class="x" data-close="hist" aria-label="關閉">✕</button></div>
+    <p class="note">存在這台裝置的瀏覽器裡（最多 20 場，只有文字，不含錄音）。</p>
+    <p class="btns"><button type="button" id="newMeet" class="primary">開一場新的會議</button></p>
+    <ul id="histList" class="hlist"></ul>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script>
+// 8 秒後程式還沒啟動，就顯示提示
+setTimeout(function(){
+  if (window.APP_READY) return;
+  var b = document.getElementById('banner');
+  b.hidden = false;
+  b.textContent = '您的瀏覽器版本太舊，請更新 iOS 或改用其他瀏覽器。';
+}, 8000);
+</script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
