@@ -276,6 +276,7 @@
         if (onText && !notZh(z, text)) onText(z);
       });
       return stream.finalMessage().then(function (m) {
+        addClaudeUsage(m, model);
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
         var z = applyGloss(fixZh(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('')));
         if (!notZh(z, text)) return z;
@@ -283,6 +284,27 @@
         var bad = new Error('not-zh'); bad.notZh = true; throw bad;
       });
     });
+  }
+  // Claude 費用：照每次回傳的 input／output tokens 算（價格：美元／每百萬 tokens，Anthropic 官方價格）
+  var CLAUDE_PRICE = {
+    'claude-haiku-5-5': [0.10, 0.50],
+    'claude-sonnet-5-5': [2, 10],
+    'claude-sonnet-5': [2, 10]
+  };
+  var cu = { inTok: 0, outTok: 0, usd: 0, calls: 0 };
+  function addClaudeUsage(m, model) {
+    var u = m && m.usage; if (!u) return;
+    var pr = CLAUDE_PRICE[m.model] || CLAUDE_PRICE[model] || CLAUDE_PRICE['claude-haiku-5-5'];
+    var inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    var outT = u.output_tokens || 0;
+    cu.inTok += inT; cu.outTok += outT; cu.calls++;
+    cu.usd += (inT * pr[0] + outT * pr[1]) / 1e6;
+    updateStatus();
+  }
+  function money(usd) { return 'US$' + usd.toFixed(usd < 0.01 ? 4 : usd < 0.1 ? 3 : 2); }
+  function tokText(n) { return n >= 10000 ? (n / 10000).toFixed(1) + ' 萬' : String(n); }
+  function claudeCost() {
+    return '已用 ' + tokText(cu.inTok + cu.outTok) + ' tokens，約 ' + money(cu.usd);
   }
   function claudeErrText(e) {
     var A = window.AnthropicSDK;
@@ -794,7 +816,7 @@
   }
   function cloudCost() {
     var min = cl.sentSec / 60, usd = min * OA_PRICE;
-    return '已送 ' + (min < 10 ? min.toFixed(1) : Math.round(min)) + ' 分鐘聲音，約 US$' + usd.toFixed(usd < 0.1 ? 3 : 2);
+    return '已送 ' + (min < 10 ? min.toFixed(1) : Math.round(min)) + ' 分鐘聲音，約 ' + money(usd);
   }
 
   function startAll() {
@@ -887,8 +909,10 @@
     if (st.running) parts.push('正在聽' + L + (cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : st.rec && st.rec._local ? '（本機辨識）' : ''));
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
     else parts.push('對方說' + L + '，按開始');
-    if (engine() === 'claude') parts.push('翻譯：Claude ' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? '' : '（還沒填金鑰）'));
-    else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]));
+    if (engine() === 'claude') parts.push('翻譯：Claude ' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '（' + claudeCost() + '）' : '') : '（還沒填金鑰）'));
+    else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]) + (cu.calls ? '（Claude 已花約 ' + money(cu.usd) + '）' : ''));
+    var oaUsd = cl.sentSec / 60 * OA_PRICE;
+    if (cu.calls && cl.sentSec) parts.push('合計約 ' + money(oaUsd + cu.usd));
     setStatus(parts.join(' ｜ '));
   }
   function checkBrowser() {
