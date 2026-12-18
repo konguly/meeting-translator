@@ -480,21 +480,58 @@
 
   /* ---------- 斷句：看句尾才定稿 ----------
      辨識給的一段字先放進「這一句」（st.cur），講到句尾（。？！、です／ます結尾、英文句號）才定稿送翻譯；
-     沒有句尾的話，停頓超過 HOLD_MS 也會定稿。講話途中先用暫時字幕，定稿後再用完整翻譯蓋掉。 */
-  var HOLD_MS = 1200;
+     沒有句尾的話，停頓超過 holdMs() 也會定稿。講話途中先用暫時字幕，定稿後再用完整翻譯蓋掉。
+     v42：數字是拿 PBS 英文新聞訪談、首相官邸記者會問答的逐字稿，模擬辨識結果重播比較出來的。 */
+  var HOLD_MS = 1200;          // 日文、雲端辨識：停 1.2 秒定稿
+  var EN_HOLD_MS = 600;        // Chrome 英文：沒有標點，1.2 秒常把兩句併成一句，0.6 秒最好
+  var EN_DANGLE_MS = 2000;     // Chrome 英文：最後一個字是 the、of、and 這類沒講完的字，多等一下
   var JA_END = /([。．？！?!]|(です|ます|ました|ません|でした|ましょう|でしょう|ください|ございます|ございました|ませんでした)(か|ね|よ|よね)?)$/;
   var EN_END = /[.?!。？！]["'”’)\]]?$/;
   // 英文：Mr. Dr. e.g. 這類縮寫的點不算句尾
   var EN_ABBR = /\b(mr|mrs|ms|dr|prof|st|vs|etc|inc|ltd|co|jr|sr|no|approx|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i;
   // 英文：Chrome 的英文常常沒有標點，新的一段用這些字開頭時，通常是新的一句
   var EN_START = /^(so|okay|ok|alright|all right|now|well|anyway|anyways|next|also|however|actually|basically|first|firstly|second|secondly|finally|and then|then|but|meanwhile|in addition|on the other hand|by the way|let's|let me|thank you|thanks)\b/i;
+  // Chrome 英文：新的一段用這些字開頭，而這一句已經有 4 個字，通常是新的一句
+  var EN_OPEN = /^(i|i'm|i've|i'd|i'll|we|we're|we've|we'll|you|you're|you've|they|they're|he|she|it|it's|that's|there's|there|this|these|those|and|so|but|well|now|if|when|what|why|how|where|who|do|does|did|is|are|can|could|would|should|let's|let me|thank you|thanks|okay|ok|yes|no|right|look|first|second|finally|also|actually|basically|anyway)\b/i;
+  // 英文：這一句最後一個字是這些時，話還沒講完，不要從這裡切
+  var EN_DANGLE = /\b(the|a|an|of|to|and|or|but|that|which|who|with|for|in|on|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|this|these|those|very|more|most|so|because|if|when|then|not|no|just|really|also|some|any|every|each|both|all)$/i;
+  // 雲端辨識每段都會補句號，接在沒講完的字後面的句號不算句尾
+  var PUNCT_DANGLE = {
+    en: /\b(the|a|an|of|to|and|or|but|which|with|for|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|very|more|most|because|if|when|not|just|really|some|any|every|each|both)[.,]$/i,
+    ja: /(は|を|に|の|へ|と|も|で|や|について|として|における|による|という)[。．]$/
+  };
   function endsSentence(lang, t) {
     t = (t || '').trim();
+    var pd = PUNCT_DANGLE[lang === 'en' ? 'en' : 'ja'];
+    if (pd.test(t)) return false;
     if (lang !== 'en') return JA_END.test(t);
     return EN_END.test(t) && !EN_ABBR.test(t.replace(/["'”’)\]]+$/, ''));
   }
   function words(t) { return (t || '').trim().split(/\s+/).filter(Boolean).length; }
-  function tooLong(lang, t) { return lang === 'en' ? t.split(/\s+/).length >= 35 : t.length >= 100; }
+  // 太長就直接定稿。Chrome 英文 45 個字（沒講完的話再多 10 個字），雲端英文 35 個字，日文 100 字
+  function tooLong(lang, t) {
+    if (lang !== 'en') return t.length >= 100;
+    var n = words(t);
+    if (cl.on) return n >= 35;
+    return n >= 45 && !(EN_DANGLE.test(t.trim()) && n < 55);
+  }
+  function holdMs(c) {
+    if (cl.on || c.lang !== 'en') return HOLD_MS;
+    return EN_DANGLE.test((c.base || '').trim()) ? EN_DANGLE_MS : EN_HOLD_MS;
+  }
+  // 一段字裡面在哪裡有句尾標點（最後一個，不算段尾）；沒有就回 -1。只看標點，不看です／ます
+  function lastInnerEnd(lang, base, text) {
+    var re = lang === 'en' ? /[.?!]["'”’)\]]?(?=\s)/g : /[。．？！?!]/g, m, cut = -1;
+    while ((m = re.exec(text))) {
+      var end = m.index + m[0].length;
+      if (end >= text.length) break;
+      var head = joinTx(lang, base, text.slice(0, end));
+      if (lang === 'en' && EN_ABBR.test(head.trim())) continue;
+      if (PUNCT_DANGLE[lang === 'en' ? 'en' : 'ja'].test(head.trim())) continue;
+      cut = end;
+    }
+    return cut;
+  }
   function joinTx(lang, a, b) { if (!a) return b || ''; if (!b) return a; return lang === 'en' ? a + ' ' + b : a + b; }
   function touch() { st.lastAct = Date.now(); }
   function curSeg(lang) {
@@ -510,7 +547,9 @@
   }
   var lastPiece = { text: '', at: 0 };
   // 一段確定的字：Chrome 的 isFinal、iPhone 停下來時的字、雲端辨識回來的一段
-  function addPiece(text, lang) {
+  // meta.cloud：雲端辨識的一段；meta.forced：12 秒硬切的一段（段尾的句號不可信）
+  function addPiece(text, lang, meta) {
+    meta = meta || {};
     text = (text || '').trim();
     var c = st.cur;
     if (!text || (text === lastPiece.text && Date.now() - lastPiece.at < 4000)) { // iPhone 有時同一句會送兩次
@@ -519,13 +558,26 @@
     }
     lastPiece = { text: text, at: Date.now() };
     if (c && lang && c.lang !== lang) { finalizeCur(); c = null; }
-    // 英文沒標點時：這一句已經夠長，新的一段又像新句子的開頭，就先把前面定稿
-    if (c && c.lang === 'en' && (!lang || lang === 'en') && c.base && words(c.base) >= 8 && EN_START.test(text)) { finalizeCur(); c = null; }
+    // 英文沒標點時：新的一段像新句子的開頭，就先把前面定稿（前面最後一個字沒講完就不切）
+    if (c && c.lang === 'en' && (!lang || lang === 'en') && c.base && !EN_DANGLE.test(c.base.trim())) {
+      var n = words(c.base);
+      if ((n >= 8 && EN_START.test(text)) || (!meta.cloud && n >= 4 && EN_OPEN.test(text))) { finalizeCur(); c = null; }
+    }
     c = curSeg(lang);
+    // 雲端：一段裡面有句號時，切在最後一個句號，後面的字留給下一句
+    if (meta.cloud) {
+      var cut = lastInnerEnd(c.lang, c.base, text);
+      if (cut > 0) {
+        c.base = joinTx(c.lang, c.base, text.slice(0, cut).trim()); c.live = '';
+        updCur(); finalizeCur();
+        text = text.slice(cut).trim();
+        c = curSeg(lang);
+      }
+    }
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
     updCur();
-    if (endsSentence(c.lang, c.base) || tooLong(c.lang, c.base)) finalizeCur();
+    if ((!meta.forced && endsSentence(c.lang, c.base)) || tooLong(c.lang, c.base)) finalizeCur();
   }
   function setInterim(text) {
     text = (text || '').trim();
@@ -553,7 +605,7 @@
     if (!st.running) { flushInterim(); finalizeCur(); return; }
     if (!c.base || c.live) return;
     if (cl.on && cl.speechMs >= 250) return;   // 雲端：還在講
-    if (Date.now() - (st.lastAct || 0) >= HOLD_MS) finalizeCur();
+    if (Date.now() - (st.lastAct || 0) >= holdMs(c)) finalizeCur();
   }, 200);
 
   /* ---------- 存檔（重新整理也不會不見） ---------- */
@@ -808,7 +860,7 @@
     curSeg(cl.lang);
     cl.pendingN++;
     renderSeg(st.cur);
-    cl.q.push({ id: cl.seq++, wav: wavBlob(pcm), sec: n / CR, lang: cl.lang });
+    cl.q.push({ id: cl.seq++, wav: wavBlob(pcm), sec: n / CR, lang: cl.lang, forced: !!(forced && !final) });
     pumpCloud();
   }
   function wavBlob(f) {
@@ -868,7 +920,7 @@
       cl.sentSec += job.sec;
       text = (text || '').trim();
       if (HALLU.test(text) && job.sec < 8) text = '';
-      cl.results[job.id] = { text: text, lang: job.lang };
+      cl.results[job.id] = { text: text, lang: job.lang, forced: job.forced };
     }).catch(function (e) {
       var m = oaErrText(e);
       cl.results[job.id] = { err: m, lang: job.lang };
@@ -885,7 +937,7 @@
         var e = newSeg(r.lang); e.noAsr = true; e.src = '（' + r.err + '）'; e.final = true; e.done = true; e.err = '（沒有翻譯）';
         renderSeg(e);
       } else if (r.text) {
-        addPiece(r.text, r.lang);
+        addPiece(r.text, r.lang, { cloud: true, forced: r.forced });
       }
     }
     updCur();
