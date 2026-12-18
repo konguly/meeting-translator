@@ -581,11 +581,14 @@
   /* ---------- 語音辨識 ---------- */
   function checkAsrLocal(lang) {
     if (!SR || typeof SR.available !== 'function') { st.asrLocal[lang] = 'none'; return Promise.resolve(); }
+    if (st.localOff && st.localOff[lang]) return Promise.resolve();
     return Promise.resolve(SR.available({ langs: [LANGS[lang].rec], processLocally: true })).then(function (a) {
       st.asrLocal[lang] = a;
     }).catch(function () { st.asrLocal[lang] = 'none'; });
   }
 
+  // 本機辨識在這頁不能用：這個語言改用 Google 雲端辨識，直到重新整理
+  function localFail(lang) { st.asrLocal[lang] = 'downloadable'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
   function startRec() {
     var lang = st.src;
     var r = new SR();
@@ -606,21 +609,27 @@
         else interim += res[0].transcript;
       }
       setInterim(interim);
-      st.quickEnds = 0;
+      st.quickEnds = 0; st.retries = 0;
       r._gotResult = true;
     };
     r.onerror = function (e) {
       if (st.rec !== r) return;
       var err = e.error;
       if (err === 'no-speech' || err === 'aborted') return;
-      if (err === 'service-not-allowed' && r._local) { st.asrLocal[lang] = 'downloadable'; return; } // 本機不行就改用雲端，onend 會重開
+      if (err === 'service-not-allowed' && r._local) { localFail(lang); return; } // 本機不行就改用雲端，onend 會重開
+      // 剛切換或剛開始時，上一個收音可能還沒放掉麥克風：本機辨識改用 Google 雲端，其他的稍等再試，最多 3 次
+      var fresh = Date.now() - Math.max(st.lastStart || 0, st.switchedAt || 0) < 6000;
+      if (fresh && (err === 'audio-capture' || err === 'not-allowed' || err === 'service-not-allowed' || err === 'language-not-supported' || err === 'network')) {
+        if (r._local) { localFail(lang); return; }
+        if ((st.retries = (st.retries || 0) + 1) <= 3) { r._retry = true; return; }
+      }
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         stopAll(IS_IOS
           ? '麥克風或語音辨識被擋住了。請重新整理後再按開始，跳出詢問時按「允許」。若沒有詢問，到 iPhone「設定」的 Safari 設定把「麥克風」改成允許，並確認 Siri 或「聽寫」有開啟。'
           : '麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許，再按開始。');
         return;
       }
-      if (err === 'audio-capture') { stopAll(IS_IOS ? '拿不到麥克風。請確認沒有其他 App 正在用麥克風（例如通話或錄音）。' : '找不到麥克風。請確認麥克風有接好，Windows 的麥克風權限有開。'); return; }
+      if (err === 'audio-capture') { stopAll(IS_IOS ? '拿不到麥克風。請確認沒有其他 App 正在用麥克風（例如通話或錄音）。' : '找不到麥克風。請確認麥克風有接好，Windows 的麥克風權限有開。（audio-capture）'); return; }
       if (err === 'network') { setStatus('語音辨識連不上網路，正在重試…'); return; }
       if (err === 'language-not-supported') { stopAll('這台電腦的 Chrome 不支援' + LANGS[lang].label + '語音辨識。'); return; }
       setStatus('語音辨識出了點問題（' + err + '），正在重試…');
@@ -631,8 +640,10 @@
       if (!st.running) return;
       // Chrome 常常自己停掉，這裡自動接上；短時間內一直停就放棄
       if (!r._gotResult && Date.now() - st.lastStart < 1500) st.quickEnds++; else st.quickEnds = 0;
+      // 本機辨識一開就停（常見於剛切換過來）：這個語言先改用 Google 雲端辨識
+      if (r._local && st.quickEnds >= 2) localFail(lang);
       if (st.quickEnds > 10) { stopAll('語音辨識一直中斷，請檢查網路和麥克風後再按開始。'); return; }
-      setTimeout(function () { if (st.running && st.rec === r) startRec(); }, st.quickEnds ? 500 : 50);
+      setTimeout(function () { if (st.running && st.rec === r) startRec(); }, (st.quickEnds || r._retry) ? 500 : 50);
     };
 
     st.rec = r;
@@ -663,7 +674,7 @@
     if (ctx.state === 'suspended') ctx.resume();
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
       if (!cl.on || cl.ctx !== ctx) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
-      cl.stream = stream;
+      cl.stream = stream; cl.gumTries = 0;
       var src = ctx.createMediaStreamSource(stream);
       var node = ctx.createScriptProcessor(4096, 1, 1);
       FRAME_MS = 4096 / ctx.sampleRate * 1000;
@@ -673,9 +684,17 @@
       resetClip();
       updateStatus();
     }).catch(function (e) {
+      // 上一個收音還沒放掉麥克風：稍等再試，最多 3 次
+      var busy = e && (e.name === 'NotReadableError' || e.name === 'AbortError' || e.name === 'TrackStartError');
+      if (busy && cl.on && cl.ctx === ctx && (cl.gumTries = (cl.gumTries || 0) + 1) <= 3) {
+        cl.preCtx = ctx; cl.on = false;
+        setTimeout(function () { if (st.running && !cl.on) startCloud(); }, 500);
+        return;
+      }
+      cl.gumTries = 0;
       stopAll(e && e.name === 'NotAllowedError'
         ? (IS_IOS ? '麥克風被擋住了。請到 iPhone「設定」的 Safari 設定把「麥克風」改成允許，再重新整理。' : '麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許。')
-        : '拿不到麥克風，請確認沒有其他 App 正在用麥克風。');
+        : '拿不到麥克風，請確認沒有其他 App 正在用麥克風。（' + ((e && e.name) || '錯誤') + '）');
     });
   }
   function stopCloud() {
@@ -838,7 +857,7 @@
     if (cloudMode && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (!cloudMode && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome 或 iPhone，或在「設定與檢查」改用 OpenAI 雲端辨識'); return; }
     st.running = true;
-    st.quickEnds = 0;
+    st.quickEnds = 0; st.retries = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     clearEmpty();
     if (engine() === 'chrome') getTranslator(st.src);
@@ -1127,8 +1146,8 @@
     if (m === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome 或 iPhone'); return; }
     toast('改用' + (m === 'openai' ? ' OpenAI 雲端辨識' : (IS_IOS ? ' iPhone 內建語音辨識' : ' Chrome 內建語音辨識')));
     if (!was) return;
-    if (!IS_IOS) { startAll(); return; }
-    // iPhone：等上一個收音真的放掉麥克風再開；錄音要用的聲音元件趁這次點按先開好，Safari 才不會擋
+    // 等上一個收音真的放掉麥克風再開（電腦的 Chrome 本機辨識也會卡住）；錄音要用的聲音元件趁這次點按先開好
+    st.switchedAt = Date.now();
     if (m === 'openai') {
       var AC = window.AudioContext || window.webkitAudioContext;
       try { cl.preCtx = new AC(); if (cl.preCtx.state === 'suspended') cl.preCtx.resume(); } catch (e) { cl.preCtx = null; }
