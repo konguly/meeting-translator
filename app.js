@@ -490,23 +490,29 @@
   /* ---------- 斷句：看句尾才定稿 ----------
      辨識給的一段字先放進「這一句」（st.cur），講到句尾（。？！、です／ます結尾、英文句號）才定稿送翻譯；
      沒有句尾的話，停頓超過 holdMs() 也會定稿。講話途中先用暫時字幕，定稿後再用完整翻譯蓋掉。
-     v42：數字是拿 PBS 英文新聞訪談、首相官邸記者會問答的逐字稿，模擬辨識結果重播比較出來的。 */
+     v42：數字是拿 PBS 英文新聞訪談、首相官邸記者會問答的逐字稿，模擬辨識結果重播比較出來的。
+     v44：再加 PBS 訪談、多人對談、新聞和兩場日本國會問答，分調參組、驗證組重新調（停頓用比較像真人的分布）。 */
   var HOLD_MS = 1200;          // 日文、雲端辨識：停 1.2 秒定稿
-  var EN_HOLD_MS = 600;        // Chrome 英文：沒有標點，1.2 秒常把兩句併成一句，0.6 秒最好
+  var EN_HOLD_MS = 1200;       // Chrome 英文：v42 用 0.6 秒，換成像真人的停頓分布後，句中停頓常超過 0.6 秒，1.2 秒切錯最少
   var EN_DANGLE_MS = 2000;     // Chrome 英文：最後一個字是 the、of、and 這類沒講完的字，多等一下
   var JA_END = /([。．？！?!]|(です|ます|ました|ません|でした|ましょう|でしょう|ください|ございます|ございました|ませんでした)(か|ね|よ|よね)?)$/;
   var EN_END = /[.?!。？！]["'”’)\]]?$/;
   // 英文：Mr. Dr. e.g. 這類縮寫的點不算句尾
-  var EN_ABBR = /\b(mr|mrs|ms|dr|prof|st|vs|etc|inc|ltd|co|jr|sr|no|approx|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i;
+  // v44：加上 Sen. Rep. Gov. 和 U.N.、U.K.、E.U.、D.C. 這類單字母縮寫（新聞裡很多，以前會被當成句尾）
+  var EN_ABBR = /(\b(mr|mrs|ms|dr|prof|st|vs|etc|inc|ltd|co|jr|sr|approx|sen|rep|gov|gen|lt|col|sgt|capt|dept|govt|corp)|\b([a-z]\.){1,3}[a-z])\.$/i;
   // 英文：Chrome 的英文常常沒有標點，新的一段用這些字開頭時，通常是新的一句
   var EN_START = /^(so|okay|ok|alright|all right|now|well|anyway|anyways|next|also|however|actually|basically|first|firstly|second|secondly|finally|and then|then|but|meanwhile|in addition|on the other hand|by the way|let's|let me|thank you|thanks)\b/i;
   // Chrome 英文：新的一段用這些字開頭，而這一句已經有 4 個字，通常是新的一句
-  var EN_OPEN = /^(i|i'm|i've|i'd|i'll|we|we're|we've|we'll|you|you're|you've|they|they're|he|she|it|it's|that's|there's|there|this|these|those|and|so|but|well|now|if|when|what|why|how|where|who|do|does|did|is|are|can|could|would|should|let's|let me|thank you|thanks|okay|ok|yes|no|right|look|first|second|finally|also|actually|basically|anyway)\b/i;
+  // v44：拿掉 do／does／did／is／are／can／could／would／should，這些字在句中停頓後出現的比當句首多
+  var EN_OPEN = /^(i|i'm|i've|i'd|i'll|we|we're|we've|we'll|you|you're|you've|they|they're|he|she|it|it's|that's|there's|there|this|these|those|and|so|but|well|now|if|when|what|why|how|where|who|let's|let me|thank you|thanks|okay|ok|yes|no|right|look|first|second|finally|also|actually|basically|anyway)\b/i;
   // 英文：這一句最後一個字是這些時，話還沒講完，不要從這裡切
-  var EN_DANGLE = /\b(the|a|an|of|to|and|or|but|that|which|who|with|for|in|on|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|this|these|those|very|more|most|so|because|if|when|then|not|no|just|really|also|some|any|every|each|both|all)$/i;
+  // v44：加上 what／how／unless／like／know／mean／thank 這類（「you know what」「Thank」後面一定還有字）
+  var EN_DANGLE = /\b(the|a|an|of|to|and|or|but|that|which|who|with|for|in|on|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|this|these|those|very|more|most|so|because|if|when|then|not|no|just|really|also|some|any|every|each|both|all|what|how|why|where|whom|whose|unless|once|whenever|until|whether|like|there|know|mean|saying|said|think|believe|hope|sure|need|want|means|whatever|whoever|whichever|thank)$/i;
   // 雲端辨識每段都會補句號，接在沒講完的字後面的句號不算句尾
   var PUNCT_DANGLE = {
-    en: /\b(the|a|an|of|to|and|or|but|which|with|for|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|very|more|most|because|if|when|not|just|really|some|any|every|each|both)[.,]$/i,
+    // v44：加上 what／how／unless／until／they／we／thank 這類（雲端辨識在句中停頓切段時常補一個假的句號）。
+    // 不加 that、so、no、all、know、see 這類，因為「I don't know.」「No.」「That's all.」常是真的句尾
+    en: /\b(the|a|an|of|to|and|or|but|which|with|for|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|very|more|most|because|if|when|not|just|really|some|any|every|each|both|these|those|what|how|whether|unless|once|whenever|until|who|they|we|make|run|keep|think|thank|also)[.,]$/i,
     ja: /(は|を|に|の|へ|と|も|で|や|について|として|における|による|という)[。．]$/
   };
   function endsSentence(lang, t) {
@@ -517,12 +523,11 @@
     return EN_END.test(t) && !EN_ABBR.test(t.replace(/["'”’)\]]+$/, ''));
   }
   function words(t) { return (t || '').trim().split(/\s+/).filter(Boolean).length; }
-  // 太長就直接定稿。Chrome 英文 45 個字（沒講完的話再多 10 個字），雲端英文 35 個字，日文 100 字
+  // 太長就直接定稿。英文 65 個字（沒講完的話再多 10 個字），日文 150 字（v44：國會答辯一句常超過 100 字）
   function tooLong(lang, t) {
-    if (lang !== 'en') return t.length >= 100;
+    if (lang !== 'en') return t.replace(/[、。？！\s]/g, '').length >= 150;
     var n = words(t);
-    if (cl.on) return n >= 35;
-    return n >= 45 && !(EN_DANGLE.test(t.trim()) && n < 55);
+    return n >= 65 && !(EN_DANGLE.test(t.trim()) && n < 75);
   }
   function holdMs(c) {
     if (cl.on || c.lang !== 'en') return HOLD_MS;
@@ -613,6 +618,8 @@
         c = curSeg(lang);
       }
     }
+    // 雲端：上一段結尾是接在沒講完的字後面的假句號（例如「know what.」），接下一段時把這個句號拿掉
+    if (meta.cloud && c.base && c.lang === 'en' && /\.$/.test(c.base) && PUNCT_DANGLE.en.test(c.base.trim()) && /^[a-z]/.test(text)) c.base = c.base.replace(/\.$/, '');
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
     updCur();
@@ -872,7 +879,8 @@
       if (!speaking) cl.speechMs = Math.max(0, cl.speechMs - FRAME_MS / 2);
       return;
     }
-    if (cl.silenceMs >= 600 && cl.bufLen >= 1000) { cutClip(false); return; }   // 停頓 0.6 秒：一段講完
+    // 停頓 0.6 秒（英文 0.8 秒）：一段講完。v44：英文在句中停頓 0.6 秒就切，雲端常在切口補假句號；0.8 秒切錯少一半，原文約慢 0.7 秒出現
+    if (cl.silenceMs >= (st.src === 'en' ? 800 : 600) && cl.bufLen >= 1000) { cutClip(false); return; }
     if (cl.bufLen >= 12000) cutClip(false, true);                               // 一直講不停：12 秒切一次
   }
   // forced：在最後 3 秒裡最安靜的地方切，後面的聲音留給下一段（不重疊，所以不會重複）
