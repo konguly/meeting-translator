@@ -247,6 +247,7 @@
     }
     return false;
   }
+  function sharedStart(a, b) { var n = Math.min(a.length, b.length), i = 0; while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++; return i; }
   function claudeTranslate(seg, text, onText, strict) {
     return getClient().then(function (c) {
       var i = st.segs.indexOf(seg), ctx = [];
@@ -261,7 +262,11 @@
       }
       var cont = prev && unfinished(prev)
         ? '注意：上一句「' + prev.src + '」還沒講完，<原文> 是接著講的後半句。只翻 <原文>，讓譯文能直接接在上一句的譯文後面，不要重複上一句已經翻過的字。\n\n' : '';
-      var user = (ctx.length ? '前面的內容（只供參考，不要翻）：\n' + ctx.join('\n') + '\n\n' : '') + cont +
+      // v45：這句前半段已經有暫時翻譯時，請它照用原來的翻法、接著翻後面，畫面上的字才不會整段換掉
+      var keep = '';
+      if (!strict && seg.zh && seg.zhFor && !seg.err && seg.zhFor !== text && sharedStart(seg.zhFor, text) >= seg.zhFor.length * 0.8)
+        keep = '<原文> 的前半段「' + seg.zhFor + '」先前已經翻成「' + seg.zh + '」。請盡量照用這段譯文的用字和語序，只在意思錯了時才改，接著翻後面新增的部分，輸出整句譯文。\n\n';
+      var user = (ctx.length ? '前面的內容（只供參考，不要翻）：\n' + ctx.join('\n') + '\n\n' : '') + cont + keep +
         '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出中文譯文：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
         (strict ? '\n\n注意：上一次你輸出了日文或照抄原文，這是錯的。這次輸出必須全部是繁體中文，不可以出現任何日文假名，也不可以照抄原文。' : '');
       var model = claudeModel();
@@ -366,7 +371,13 @@
     // 定稿翻譯：這句後來又接了字（重翻）時，舊的結果不要用
     var ok = function () { return job.final ? seg.src === job.text : !seg.final; };
     var p = eng === 'claude'
-      ? claudeTranslate(seg, job.text, function (partial) { if (ok() && !seg.done) { seg.zh = partial; renderSeg(seg); } })
+      ? claudeTranslate(seg, job.text, function (partial) {
+          // v45：暫時翻譯不逐字顯示，整句翻好才換掉（以前每 2 秒先縮成幾個字再長回來，字一直跳）。
+          // 定稿翻譯逐字顯示，但要比畫面上已有的暫時翻譯長了才換，免得先縮短。
+          if (!job.final || !ok() || seg.done) return;
+          if (seg.zh && partial.length < seg.zh.length) return;
+          seg.zh = partial; renderSeg(seg);
+        })
       : chromeTranslate(seg.lang, job.text);
     p.then(function (zh) {
       if (ok()) {
@@ -473,12 +484,15 @@
     s.srcEl.querySelector('.meta').textContent = hhmmss(s.t);
     var wait = s === st.cur && cl.pendingN > 0;
     s.srcEl.querySelector('.tx').textContent = wait ? (s.src ? s.src + ' 🎧…' : '🎧 辨識中…') : s.src;
-    var zh = s.zhEl, cls = 'ln';
+    var zh = s.zhEl, cls = 'ln', h0 = zh.offsetHeight;
     if (s.err) { zh.textContent = s.err; cls += ' wait'; }
     else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); }
     else { zh.textContent = '…'; cls += ' wait'; }
     if (!s.final) cls += ' live';
+    // v45：還沒定稿翻好之前，中文這一行只長不縮，上面的字才不會上下跳；翻好才放開
     zh.className = cls;
+    if (s.done || s.err) zh.style.minHeight = '';
+    else if (h0 && zh.offsetHeight < h0) zh.style.minHeight = h0 + 'px';
     if (s1) srcPane.scrollTop = srcPane.scrollHeight;
     if (s2) zhPane.scrollTop = zhPane.scrollHeight;
   }
