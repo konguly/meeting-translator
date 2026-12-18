@@ -609,7 +609,7 @@
         else interim += res[0].transcript;
       }
       setInterim(interim);
-      st.quickEnds = 0; st.retries = 0;
+      st.quickEnds = 0; st.retries = 0; st.hangs = 0;
       r._gotResult = true;
     };
     r.onerror = function (e) {
@@ -647,9 +647,22 @@
       setTimeout(function () { if (st.running && st.rec === r) startRec(); }, (st.quickEnds || r._retry) ? 500 : 50);
     };
 
+    r.onaudiostart = function () { r._audio = true; };
     st.rec = r;
     st.lastStart = Date.now();
     try { r.start(); } catch (e) { /* 已在進行中 */ }
+    // 看門狗：4 秒還沒開始收音（剛從雲端切回來時，Chrome 可能卡住不動），就重開一次
+    setTimeout(function () {
+      if (st.rec !== r || !st.running || r._audio || r._gotResult || r._ended) return;
+      st.hangs = (st.hangs || 0) + 1;
+      if (st.hangs > 4) { stopAll('內建語音辨識沒有開始收音，請按「開始」再試一次。'); return; }
+      if (r._local && st.hangs >= 2) localFail(lang);
+      setStatus('正在重新接上內建語音辨識…');
+      r._retry = true;
+      try { r.abort(); } catch (e) {}
+      // 有些情況 abort 也不會結束：1 秒後直接換一個新的
+      setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
+    }, 4000);
     updateStatus();
   }
 
@@ -887,7 +900,7 @@
     if (cloudMode && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (!cloudMode && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome 或 iPhone，或在「設定與檢查」改用 OpenAI 雲端辨識'); return; }
     st.running = true;
-    st.quickEnds = 0; st.retries = 0;
+    st.quickEnds = 0; st.retries = 0; st.hangs = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     clearEmpty();
     if (engine() === 'chrome') getTranslator(st.src);
@@ -1169,7 +1182,7 @@
   // 切換聽打方式；正在聽的話，直接換過去繼續聽
   function setAsr(m) {
     if (m === asrMode()) { renderAsr(); return; }
-    var was = st.running, old = st.rec;
+    var was = st.running, old = st.rec, fromCloud = cl.on;
     if (was) stopAll();
     if (old) { try { old.abort(); } catch (e) {} }
     store('asr', m); renderAsr(); renderChecks();
@@ -1187,7 +1200,7 @@
     var t0 = Date.now();
     (function wait() {
       var done = !old || old._ended || Date.now() - t0 > 2000;
-      st.swT = setTimeout(function () { st.swT = null; if (done) startAll(); else wait(); }, done ? 300 : 100);
+      st.swT = setTimeout(function () { st.swT = null; if (done) startAll(); else wait(); }, done ? (fromCloud ? 800 : 300) : 100);
     })();
   }
   function renderAsr() {
