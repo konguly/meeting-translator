@@ -672,7 +672,7 @@
     var ctx = (cl.preCtx && cl.preCtx.state !== 'closed') ? cl.preCtx : new AC();
     cl.preCtx = null;
     cl.ctx = ctx; cl.on = true; cl.lang = st.src;
-    cl.frames = 0; cl.zeroMs = 0;
+    cl.frames = 0; cl.zeroMs = 0; cl.quietMs = 0; cl.hinted = false;
     if (ctx.state === 'suspended') ctx.resume();
     // 看門狗：3 秒內麥克風沒有聲音進來（拿麥克風卡住、或收到的全是 0），就重新接一次
     setTimeout(function () {
@@ -680,7 +680,7 @@
       if (ctx.state === 'suspended') { try { ctx.resume(); } catch (e) {} }
       if (!cl.frames) reconnectMic();
     }, 3000);
-    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
       if (!cl.on || cl.ctx !== ctx) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
       cl.stream = stream; cl.gumTries = 0;
       var src = ctx.createMediaStreamSource(stream);
@@ -756,7 +756,10 @@
     var speaking = rms > Math.max(0.008, cl.noise * 3);
     cl.buf.push({ d: downsample(x, rate), rms: rms, sp: speaking });
     cl.bufLen += FRAME_MS;
-    if (speaking) { cl.speechMs += FRAME_MS; cl.silenceMs = 0; touch(); } else cl.silenceMs += FRAME_MS;
+    if (speaking) { cl.speechMs += FRAME_MS; cl.silenceMs = 0; touch(); cl.quietMs = 0; if (cl.hinted) { cl.hinted = false; updateStatus(); } }
+    else { cl.silenceMs += FRAME_MS; cl.quietMs += FRAME_MS; }
+    // 15 秒都沒聽到講話聲：在上方提醒，免得以為在聽其實沒收到
+    if (cl.quietMs >= 15000 && !cl.hinted) { cl.hinted = true; setStatus('OpenAI 雲端辨識 15 秒都沒聽到講話聲（音量 ' + rms.toFixed(4) + '）。請確認麥克風聽得到對方的聲音。'); }
 
     if (cl.speechMs < 250) {
       // 還沒開始講：只留最後約 0.5 秒，當作開頭，免得第一個字被切掉
