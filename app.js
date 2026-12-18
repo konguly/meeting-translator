@@ -791,6 +791,7 @@
              noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja',
              seq: 0, nextApply: 0, results: {}, pendingN: 0 };
   var FRAME_MS = 85;
+  var PREROLL_MS = 1500;               // 開始講話前保留的聲音（v46）
 
   function startCloud() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { stopAll('這個瀏覽器不能錄音'); return; }
@@ -877,19 +878,22 @@
     // 真的麥克風一定有一點雜音；連續 3 秒完全是 0，代表沒接到麥克風
     if (rms < 1e-7) { cl.zeroMs += FRAME_MS; if (cl.zeroMs >= 3000) { cl.zeroMs = 0; reconnectMic(); return; } }
     else { cl.zeroMs = 0; if (cl.frames > 30) cl.capTries = 0; }
-    // 背景噪音慢慢跟著環境調整；說話的聲音要比噪音大三倍
-    if (rms < cl.noise * 2) cl.noise = cl.noise * 0.97 + rms * 0.03; else cl.noise = cl.noise * 0.999 + rms * 0.001;
-    var speaking = rms > Math.max(0.008, cl.noise * 3);
+    // 背景噪音：跟著最安靜的聲音走（變小很快、變大很慢）。
+    // v46：以前背景噪音會被連續講話（例如喇叭播新聞、會議室殘響）慢慢拉高，門檻跟著變高，
+    // 小聲一點的字被當成安靜切掉、丟掉，模擬時連續講話只送出約 40% 的字。
+    if (rms < cl.noise) cl.noise = cl.noise * 0.85 + rms * 0.15; else cl.noise = cl.noise * 0.9995 + rms * 0.0005;
+    var speaking = rms > Math.max(0.003, cl.noise * 2.5);
+    var quiet = !speaking && rms < Math.max(0.002, cl.noise * 1.8);   // 真的安靜；介於中間的當作小聲講話，不算停頓
     cl.buf.push({ d: downsample(x, rate), rms: rms, sp: speaking });
     cl.bufLen += FRAME_MS;
     if (speaking) { cl.speechMs += FRAME_MS; cl.silenceMs = 0; touch(); cl.quietMs = 0; if (cl.hinted) { cl.hinted = false; updateStatus(); } }
-    else { cl.silenceMs += FRAME_MS; cl.quietMs += FRAME_MS; }
+    else { cl.silenceMs += quiet ? FRAME_MS : FRAME_MS / 2; cl.quietMs += FRAME_MS; }
     // 15 秒都沒聽到講話聲：在上方提醒，免得以為在聽其實沒收到
     if (cl.quietMs >= 15000 && !cl.hinted) { cl.hinted = true; setStatus('OpenAI 雲端辨識 15 秒都沒聽到講話聲（音量 ' + rms.toFixed(4) + '）。請確認麥克風聽得到對方的聲音。'); }
 
     if (cl.speechMs < 250) {
-      // 還沒開始講：只留最後約 0.5 秒，當作開頭，免得第一個字被切掉
-      while (cl.buf.length > 1 && (cl.buf.length - 1) * FRAME_MS > 500) { cl.buf.shift(); cl.bufLen -= FRAME_MS; }
+      // 還沒開始講：只留最後約 1.5 秒當開頭（v46 以前 0.5 秒），小聲開頭的字才不會被切掉
+      while (cl.buf.length > 1 && (cl.buf.length - 1) * FRAME_MS > PREROLL_MS) { cl.buf.shift(); cl.bufLen -= FRAME_MS; }
       if (!speaking) cl.speechMs = Math.max(0, cl.speechMs - FRAME_MS / 2);
       return;
     }
@@ -907,9 +911,10 @@
       for (var i = frames.length - 1; i >= frames.length - look; i--) if (frames[i].rms < frames[best].rms) best = i;
       keep = frames.slice(best + 1); frames = frames.slice(0, best + 1);
     } else if (!final) {
-      // 停頓的尾巴不用送，只留 0.3 秒
+      // 停頓的尾巴只送 0.3 秒；剩下的不丟，留給下一段當開頭（v46：以前直接丟掉，裡面小聲的字就不見了）
       var tail = Math.max(0, Math.round((cl.silenceMs - 300) / FRAME_MS));
-      if (tail > 0 && tail < frames.length) frames = frames.slice(0, frames.length - tail);
+      tail = Math.min(tail, Math.round(PREROLL_MS / FRAME_MS));
+      if (tail > 0 && tail < frames.length) { keep = frames.slice(frames.length - tail); frames = frames.slice(0, frames.length - tail); }
     }
     var speech = cl.speechMs;
     resetClip();
