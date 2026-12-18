@@ -181,9 +181,10 @@
       '1. 一律用繁體中文和台灣的慣用詞語，例如：軟體（不是软件）、資訊（不是信息）、影片（不是视频）、品質（不是质量）、專案（不是项目）、程式（不是程序）、網路、伺服器、資料庫、使用者、介面、品牌、行銷、預算、客戶。語氣自然，像台灣人在開會時說話。\n' +
       '2. 語音辨識可能有錯字、沒有標點，請依上下文推測原意，加上中文標點。\n' +
       '3. 只輸出譯文本身。不要解釋、不要註解、不要英文說明、不要列出其他譯法、不要寫出你的思考過程，也不要重複原文。\n' +
-      '4. 不要翻「前面的內容」那一段，那只是參考。';
+      '4. 不要翻「前面的內容」那一段，那只是參考。\n' +
+      '5. 語音是一段一段切開送來的：<原文> 可能是上一句的後半，也可能還沒講完。接著上一句時，譯文要能直接接在上一句的譯文後面，不要重複上一句已經翻過的字；沒講完的就翻到原文講到的地方，不要替還沒講的部分編內容。';
     if (gloss.length) {
-      p += '\n5. 下面這些詞一定照這樣翻：\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n');
+      p += '\n6. 下面這些詞一定照這樣翻：\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n');
     }
     return p;
   }
@@ -249,11 +250,18 @@
   function claudeTranslate(seg, text, onText, strict) {
     return getClient().then(function (c) {
       var i = st.segs.indexOf(seg), ctx = [];
+      var prev = null;
       for (var j = i - 1; !strict && j >= 0 && ctx.length < 4; j--) {
         var p = st.segs[j];
-        if (p.final && p.src && p.lang === seg.lang && p.zh && !notZh(p.zh, p.src)) ctx.unshift(p.src + '\n→ ' + p.zh);
+        if (!p.final || !p.src || p.noAsr || p.lang !== seg.lang) continue;
+        if (!prev) prev = p;
+        // 前一句的譯文還沒回來時，也先附原文（代名詞、半句才接得上）
+        if (p.zh && !p.err && !notZh(p.zh, p.src)) ctx.unshift(p.src + '\n→ ' + p.zh);
+        else if (!p.done) ctx.unshift(p.src);
       }
-      var user = (ctx.length ? '前面的內容（只供參考，不要翻）：\n' + ctx.join('\n') + '\n\n' : '') +
+      var cont = prev && unfinished(prev)
+        ? '注意：上一句「' + prev.src + '」還沒講完，<原文> 是接著講的後半句。只翻 <原文>，讓譯文能直接接在上一句的譯文後面，不要重複上一句已經翻過的字。\n\n' : '';
+      var user = (ctx.length ? '前面的內容（只供參考，不要翻）：\n' + ctx.join('\n') + '\n\n' : '') + cont +
         '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出中文譯文：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
         (strict ? '\n\n注意：上一次你輸出了日文或照抄原文，這是錯的。這次輸出必須全部是繁體中文，不可以出現任何日文假名，也不可以照抄原文。' : '');
       var model = claudeModel();
@@ -355,7 +363,8 @@
     inflight++;
     var seg = job.seg, eng = engine();
     if (!job.final) seg.busy = true;
-    var ok = function () { return job.final || !seg.final; };
+    // 定稿翻譯：這句後來又接了字（重翻）時，舊的結果不要用
+    var ok = function () { return job.final ? seg.src === job.text : !seg.final; };
     var p = eng === 'claude'
       ? claudeTranslate(seg, job.text, function (partial) { if (ok() && !seg.done) { seg.zh = partial; renderSeg(seg); } })
       : chromeTranslate(seg.lang, job.text);
@@ -366,7 +375,7 @@
         renderSeg(seg);
       }
     }).catch(function (e) {
-      if (job.final) {
+      if (job.final && seg.src === job.text) {
         seg.err = eng === 'claude' ? claudeErrText(e) : trErrText(seg.lang);
         seg.done = true; renderSeg(seg);
         if (eng === 'claude' && window.AnthropicSDK && e instanceof window.AnthropicSDK.AuthenticationError) toast('Claude 金鑰不對');
@@ -519,6 +528,28 @@
     if (cl.on || c.lang !== 'en') return HOLD_MS;
     return EN_DANGLE.test((c.base || '').trim()) ? EN_DANGLE_MS : EN_HOLD_MS;
   }
+  // 這句是不是講到一半就被切開（翻下一句時要告訴 Claude 接著翻）
+  var JA_TAIL = /(は|を|に|の|へ|と|も|で|や|が|て|ので|けど|けれども|から|ながら|し|、)$/;
+  function unfinished(s) {
+    var t = (s.src || '').trim();
+    if (!t || s.noAsr) return false;
+    if (s.lang === 'en') {
+      if (endsSentence('en', t)) return false;
+      return EN_DANGLE.test(t.replace(/[.,]$/, '')) || !!s.long || !!s.cloud;
+    }
+    if (endsSentence('ja', t)) return false;
+    return !!s.long || !!s.cloud || JA_TAIL.test(t);
+  }
+  // 很短的一小段（英文 3 個字、日文 8 個字以內），而上一句剛剛才在講到一半時定稿：直接接回上一句重翻
+  function tinyTail(lang, t) { return lang === 'en' ? words(t) <= 3 : t.replace(/[、。？！\s]/g, '').length <= 8; }
+  function lastFinal() {
+    for (var i = st.segs.length - 1; i >= 0; i--) {
+      var s = st.segs[i];
+      if (s === st.cur && !s.src) continue;
+      return s.final && !s.noAsr ? s : null;
+    }
+    return null;
+  }
   // 一段字裡面在哪裡有句尾標點（最後一個，不算段尾）；沒有就回 -1。只看標點，不看です／ます
   function lastInnerEnd(lang, base, text) {
     var re = lang === 'en' ? /[.?!]["'”’)\]]?(?=\s)/g : /[。．？！?!]/g, m, cut = -1;
@@ -558,6 +589,14 @@
     }
     lastPiece = { text: text, at: Date.now() };
     if (c && lang && c.lang !== lang) { finalizeCur(); c = null; }
+    var pv = lastFinal();
+    if ((!c || (!c.base && !c.live)) && pv && pv.lang === (lang || (c && c.lang) || st.src) &&
+        Date.now() - (pv.finAt || 0) < 4000 && unfinished(pv) && tinyTail(pv.lang, text)) {
+      pv.src = joinTx(pv.lang, pv.src, text); pv.long = false; pv.finAt = Date.now(); pv.done = false; pv.err = '';
+      renderSeg(pv); finalsQ.push(pv); pump();
+      if (c) updCur();
+      return;
+    }
     // 英文沒標點時：新的一段像新句子的開頭，就先把前面定稿（前面最後一個字沒講完就不切）
     if (c && c.lang === 'en' && (!lang || lang === 'en') && c.base && !EN_DANGLE.test(c.base.trim())) {
       var n = words(c.base);
@@ -577,7 +616,8 @@
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
     updCur();
-    if ((!meta.forced && endsSentence(c.lang, c.base)) || tooLong(c.lang, c.base)) finalizeCur();
+    if (!meta.forced && endsSentence(c.lang, c.base)) finalizeCur();
+    else if (tooLong(c.lang, c.base)) { c.long = true; finalizeCur(); }
   }
   function setInterim(text) {
     text = (text || '').trim();
@@ -594,7 +634,7 @@
     if (!c) return;
     var text = joinTx(c.lang, c.base, c.live).trim();
     if (!text) { removeSeg(c); return; }
-    c.src = text; c.final = true; c.dirty = false;
+    c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on;
     renderSeg(c);
     finalsQ.push(c);
     pump();
