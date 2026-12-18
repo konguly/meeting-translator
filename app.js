@@ -340,7 +340,7 @@
     return '（翻譯失敗）';
   }
 
-  // 排隊翻譯。Chrome 內建：一次一句，講到一半每 0.5 秒重翻。
+  // 排隊翻譯。Chrome 內建：一次一句，講到一半最快每 1.5 秒重翻（v47，以前 0.5 秒，字一直跳）。
   // Claude：最多同時 3 句；講到一半先出暫時翻譯（Haiku 每 2 秒、Sonnet 每 5 秒最多一次），定稿後再蓋掉。
   var finalsQ = [], inflight = 0;
   function maxInflight() { return engine() === 'claude' ? 3 : 1; }
@@ -348,12 +348,12 @@
     if (finalsQ.length) { var s = finalsQ.shift(); return { seg: s, text: s.src, final: true }; }
     var c = st.cur;
     if (!c || !c.dirty || !c.src || c.src === c.zhFor || c.busy) return null;
-    if (engine() === 'claude') {
-      // 暫時翻譯：Haiku 最快每 2 秒一次，Sonnet 比較貴，最快每 5 秒一次
-      var gap = claudeModel() === 'claude-sonnet-5-5' ? 5000 : 2000;
-      if (c.src.length < (c.lang === 'en' ? 12 : 6) || Date.now() - (c.lastAsk || 0) < gap) return null;
-      c.lastAsk = Date.now();
-    }
+    // 暫時翻譯：Haiku 最快每 2 秒一次，Sonnet 比較貴，最快每 5 秒一次；Chrome 內建每 1.5 秒（v47）
+    var gap = engine() !== 'claude' ? 1500 : claudeModel() === 'claude-sonnet-5-5' ? 5000 : 2000;
+    if (c.src.length < (c.lang === 'en' ? 12 : 6) || Date.now() - (c.lastAsk || 0) < gap) return null;
+    // v47：已經有暫時翻譯時，原文至少多了幾個字才重翻（日文 4 字、英文 8 個字元），免得一直換
+    if (c.zh && c.askedLen && c.src.length - c.askedLen < (c.lang === 'en' ? 8 : 4)) return null;
+    c.lastAsk = Date.now(); c.askedLen = c.src.length;
     c.dirty = false;
     return { seg: c, text: c.src, final: false };
   }
@@ -380,8 +380,10 @@
         })
       : chromeTranslate(seg.lang, job.text);
     p.then(function (zh) {
+      // v47：暫時翻譯突然短很多（Chrome 內建翻講到一半的日文，常漏掉大半句），先不換，保留原來的；4 秒後還是照新的
+      if (!job.final && ok() && seg.zh && !seg.err && zh && zh.length < seg.zh.length * 0.75 && Date.now() - (seg.zhAt || 0) < 4000) return;
       if (ok()) {
-        seg.zh = zh; seg.zhFor = job.text; seg.err = '';
+        seg.zh = zh; seg.zhFor = job.text; seg.err = ''; seg.zhAt = Date.now();
         if (job.final) { seg.done = true; save(); }
         renderSeg(seg);
       }
