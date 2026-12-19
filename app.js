@@ -422,8 +422,23 @@
   function nearBottom() { return atEnd(srcPane) && atEnd(zhPane); }
   function scrollEnd() { srcPane.scrollTop = srcPane.scrollHeight; zhPane.scrollTop = zhPane.scrollHeight; $('#toBottom').hidden = true; }
   [srcPane, zhPane].forEach(function (p) { p.addEventListener('scroll', function () { $('#toBottom').hidden = nearBottom(); }); });
-  function layoutSplit() { logEl.style.paddingBottom = ($('#tools').offsetHeight + 8) + 'px'; $('#toBottom').style.bottom = ($('#tools').offsetHeight + 12) + 'px'; }
+  function layoutSplit() {
+    var h = $('#tools').offsetHeight, end1 = atEnd(srcPane), end2 = atEnd(zhPane);
+    // 畫面比網頁高度矮時（iPhone 有時這樣），超出畫面的部分也要讓開
+    var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    var extra = Math.max(0, Math.min(200, Math.round(logEl.getBoundingClientRect().bottom - vh)));
+    logEl.style.paddingBottom = (h + 8 + extra) + 'px'; $('#toBottom').style.bottom = (h + 12) + 'px';
+    if (end1) srcPane.scrollTop = srcPane.scrollHeight;
+    if (end2) zhPane.scrollTop = zhPane.scrollHeight;
+  }
   window.addEventListener('resize', layoutSplit);
+  // v52：iPhone 剛打開時，下方按鈕列的高度（含底部安全區）可能還沒算好，中文區最下面一行會被按鈕列擋住。
+  // 按鈕列高度一變就重算，打開後再補算幾次
+  if (window.ResizeObserver) { try { new ResizeObserver(layoutSplit).observe($('#tools')); } catch (e) {} }
+  window.addEventListener('orientationchange', function () { setTimeout(layoutSplit, 300); });
+  window.addEventListener('pageshow', layoutSplit);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', layoutSplit);
+  [300, 1000, 3000].forEach(function (ms) { setTimeout(layoutSplit, ms); });
   // 中間的線可以用滑鼠或手指拖曳，調整上下兩半的大小（記在這台裝置）
   var divEl = $('#divider');
   function setSplit(r) {
