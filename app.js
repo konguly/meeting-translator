@@ -384,7 +384,7 @@
           if (seg.zh && partial.length < seg.zh.length) return;
           seg.zh = partial; renderSeg(seg);
         })
-      : chromeTranslate(seg.lang, job.text);
+      : chromeTranslate(seg.lang, job.final ? punctSrc(seg) : job.text).then(function (z) { return job.final ? punctZh(z, punctSrc(seg)) : z; });
     p.then(function (zh) {
       // v47：暫時翻譯突然短很多（Chrome 內建翻講到一半的日文，常漏掉大半句），先不換，保留原來的；4 秒後還是照新的
       if (!job.final && ok() && seg.zh && !seg.err && zh && zh.length < seg.zh.length * 0.75 && Date.now() - (seg.zhAt || 0) < 4000) return;
@@ -491,7 +491,7 @@
     s.srcEl.classList.toggle('live', !s.final);
     s.srcEl.querySelector('.meta').textContent = hhmmss(s.t);
     var wait = s === st.cur && cl.pendingN > 0;
-    s.srcEl.querySelector('.tx').textContent = wait ? (s.src ? s.src + ' 🎧…' : '🎧 辨識中…') : s.src;
+    s.srcEl.querySelector('.tx').textContent = wait ? (s.src ? s.src + ' 🎧…' : '🎧 辨識中…') : punctSrc(s);
     var zh = s.zhEl, cls = 'ln', h0 = zh.offsetHeight;
     if (s.err) { zh.textContent = s.err; cls += ' wait'; }
     else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); }
@@ -591,6 +591,66 @@
     return cut;
   }
   function joinTx(lang, a, b) { if (!a) return b || ''; if (!b) return a; return lang === 'en' ? a + ' ' + b : a + b; }
+  // v49：Chrome 內建辨識有時把上一段最後幾個字再聽一次，放在下一段的開頭（「…a biodiversity crisis」「But we're also living through a biodiversity crisis I'm here…」）。
+  // 新的一段開頭（可先跳過 1–2 個字，例如 But）和前面的結尾一樣時，把重複的部分拿掉。英文至少 3 個字、日文至少 5 個字一樣才算。
+  function normW(w) { return w.toLowerCase().replace(/[^a-z0-9']/g, ''); }
+  function stripOverlap(lang, prev, text) {
+    prev = (prev || '').trim(); text = (text || '').trim();
+    if (!prev || !text) return text;
+    if (lang === 'en') {
+      var P = prev.split(/\s+/).map(normW).filter(Boolean).slice(-40), N = text.split(/\s+/), Nn = N.map(normW);
+      for (var sk = 0; sk <= 2 && sk < N.length; sk++) {
+        for (var k = Math.min(P.length, N.length - sk); k >= 3; k--) {
+          var same = true;
+          for (var i = 0; i < k; i++) if (Nn[sk + i] !== P[P.length - k + i]) { same = false; break; }
+          if (same) return N.slice(sk + k).join(' ');
+        }
+      }
+      return text;
+    }
+    var pp = prev.replace(/[、。．？！?!\s]/g, '').slice(-80), tt = text.replace(/\s/g, '');
+    for (var s2 = 0; s2 <= 2 && s2 < tt.length; s2++) {
+      for (var k2 = Math.min(pp.length, tt.length - s2); k2 >= 5; k2--) {
+        if (tt.substr(s2, k2) === pp.slice(pp.length - k2)) return tt.slice(s2 + k2);
+      }
+    }
+    return text;
+  }
+  // 上一句：這一句還有字就是這一句，不然是 15 秒內定稿的上一句（同語言）
+  function overlapRef(lang) {
+    var c = st.cur;
+    if (c && (c.base || '').trim()) return c.base;
+    var pv = lastFinal();
+    if (pv && pv.lang === lang && Date.now() - (pv.finAt || 0) < 15000) return pv.src;
+    return '';
+  }
+  // v49：Chrome 英文每段開頭都是大寫（「Somewhere Right now A sea turtle Is dying」），接在句中時常見的字改回小寫
+  var EN_COMMON = /^(a|an|the|is|are|was|were|be|it|it's|its|right|now|and|but|or|so|then|there|this|that|these|those|to|of|in|on|at|for|with|from|by|as|just|very|really|also|we|we're|you|you're|they|they're|he|she|our|your|their|my|his|her|what|when|where|why|how|who|which|do|does|did|can|could|would|should|will|have|has|had|not|no|yes|some|all|one|more|most|here|today|because|if|than|into|about|like|been|being|me|us|them|him|every|each|any|many|much|other|another|new|good|great|well|still|even|only|over|after|before|through|while|again)$/;
+  function lowerJoin(text) { return text.replace(/^([A-Z][a-z']*)/, function (w) { return EN_COMMON.test(w.toLowerCase()) ? w.toLowerCase() : w; }); }
+  // v49：Chrome 內建辨識沒有標點：定稿的句子顯示時補上句尾標點（原文不改，斷句規則照舊）
+  var EN_Q = /^(what|why|how|where|when|who|whom|which|is|are|am|was|were|do|does|did|can|could|would|should|will|shall|have|has|may|might|isn't|aren't|don't|doesn't|didn't|won't|wouldn't|can't|couldn't|shouldn't|haven't|hasn't)\b/i;
+  var EN_TAGQ = /\b(isn't it|aren't they|aren't you|don't you|doesn't it|didn't you|won't you|right|is it|are you|do you|can you)$/i;
+  function punctSrc(s) {
+    var t = (s.src || '').trim();
+    if (!t || !s.final || s.cloud || s.noAsr) return t;
+    if (s.lang === 'en') {
+      t = t.charAt(0).toUpperCase() + t.slice(1);
+      if (/[.?!…,;:]["'”’)\]]?$/.test(t)) return t;
+      if (s.long || EN_DANGLE.test(t)) return t;
+      return t + (EN_Q.test(t) || EN_TAGQ.test(t) ? '?' : '.');
+    }
+    if (/[。．？！?!、…]$/.test(t)) return t;
+    if (s.long || JA_TAIL.test(t) || /(き|ず|つつ|ば|たり|だり|けれど|のに|ため|ように|ところ|という|って)$/.test(t)) return t;
+    return t + (/(か|かな|かね|でしょうか)$/.test(t) ? '？' : '。');
+  }
+  // 中文譯文句尾沒有標點時補上（只補 Chrome 內建翻譯的定稿）
+  function punctZh(zh, srcP) {
+    zh = (zh || '').trim();
+    if (!zh || /[。！？…」』）)!?，,：:；]$/.test(zh)) return zh;
+    if (/[?？]$/.test(srcP)) return zh + '？';
+    if (/[.!。！]$/.test(srcP)) return zh + '。';
+    return zh;
+  }
   function touch() { st.lastAct = Date.now(); }
   function curSeg(lang) {
     if (!st.cur) { st.cur = newSeg(lang || st.src); st.cur.base = ''; st.cur.live = ''; }
@@ -615,6 +675,12 @@
       return;
     }
     lastPiece = { text: text, at: Date.now() };
+    if (!meta.cloud && !cl.on) {
+      var L0 = lang || (c && c.lang) || st.src, dd = stripOverlap(L0, overlapRef(L0), text);
+      if (dd !== text) { touch(); if (!dd) { if (c) { c.live = ''; updCur(); } return; } text = dd; }
+    }
+    // v49：確定的字一到，取代這一句的暫時字（以前先把暫時字一起定稿到上一句，下一句又出現一次，所以每行開頭重複上一行的結尾）
+    if (c) c.live = '';
     if (c && lang && c.lang !== lang) { finalizeCur(); c = null; }
     var pv = lastFinal();
     if ((!c || (!c.base && !c.live)) && pv && pv.lang === (lang || (c && c.lang) || st.src) &&
@@ -642,6 +708,7 @@
     }
     // 雲端：上一段結尾是接在沒講完的字後面的假句號（例如「know what.」），接下一段時把這個句號拿掉
     if (meta.cloud && c.base && c.lang === 'en' && /\.$/.test(c.base) && PUNCT_DANGLE.en.test(c.base.trim()) && /^[a-z]/.test(text)) c.base = c.base.replace(/\.$/, '');
+    if (!meta.cloud && c.lang === 'en' && c.base) text = lowerJoin(text);
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
     updCur();
@@ -651,6 +718,11 @@
   function setInterim(text) {
     text = (text || '').trim();
     if (!text && !st.cur) return;
+    if (text && !cl.on) {
+      var L1 = (st.cur && st.cur.lang) || st.src, d1 = stripOverlap(L1, overlapRef(L1), text);
+      if (d1 !== text) { touch(); text = d1; if (!text && !st.cur) return; }
+      if (L1 === 'en' && st.cur && st.cur.base) text = lowerJoin(text);
+    }
     var c = curSeg();
     if (c.live === text) return;
     c.live = text;
