@@ -968,8 +968,9 @@
     // v46：以前背景噪音會被連續講話（例如喇叭播新聞、會議室殘響）慢慢拉高，門檻跟著變高，
     // 小聲一點的字被當成安靜切掉、丟掉，模擬時連續講話只送出約 40% 的字。
     if (rms < cl.noise) cl.noise = cl.noise * 0.85 + rms * 0.15; else cl.noise = cl.noise * 0.9995 + rms * 0.0005;
-    var speaking = rms > Math.max(0.003, cl.noise * 2.5);
-    var quiet = !speaking && rms < Math.max(0.002, cl.noise * 1.8);   // 真的安靜；介於中間的當作小聲講話，不算停頓
+    // v51：iPhone 開了回音消除後，喇叭傳來的聲音比電腦小很多（Jason 12/19 整句「Strange thing, isn't it?」不見），iPhone 的最低門檻放低
+    var speaking = rms > Math.max(IS_IOS ? 0.0008 : 0.003, cl.noise * 2.5);
+    var quiet = !speaking && rms < Math.max(IS_IOS ? 0.0005 : 0.002, cl.noise * 1.8);   // 真的安靜；介於中間的當作小聲講話，不算停頓
     cl.buf.push({ d: downsample(x, rate), rms: rms, sp: speaking });
     cl.bufLen += FRAME_MS;
     if (speaking) { cl.speechMs += FRAME_MS; cl.silenceMs = 0; touch(); cl.quietMs = 0; if (cl.hinted) { cl.hinted = false; updateStatus(); } }
