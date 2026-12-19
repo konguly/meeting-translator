@@ -134,8 +134,10 @@
   /* ---------- 翻譯引擎：Chrome 內建 / Claude ---------- */
   function engine() {
     // v56：Soniox 串流翻譯只能配 Soniox 串流辨識（翻譯跟辨識走同一條連線）
+    // v57：iPhone 只用 Soniox 串流辨識＋Soniox 串流翻譯（Jason 12/19）
+    if (IS_IOS) return 'soniox';
     if (load('engine', 'chrome') === 'soniox' && asrMode() === 'soniox') return 'soniox';
-    if (!HAS_TR || IS_IOS) return 'claude';
+    if (!HAS_TR) return 'claude';
     return load('engine', 'chrome') === 'claude' ? 'claude' : 'chrome';
   }
   function claudeModel() { var m = load('cmodel', 'claude-haiku-5-5'); return MODELS[m] ? m : 'claude-haiku-5-5'; }
@@ -492,6 +494,7 @@
   }
   function clearEmpty() { Array.prototype.forEach.call(logEl.querySelectorAll('.empty'), function (e) { e.remove(); }); }
   function removeSeg(s) {
+    setTimeout(pipDirty, 0);
     if (s.srcEl) s.srcEl.remove();
     if (s.zhEl) s.zhEl.remove();
     var i = st.segs.indexOf(s); if (i >= 0) st.segs.splice(i, 1);
@@ -521,8 +524,10 @@
     else if (h0 && zh.offsetHeight < h0) zh.style.minHeight = h0 + 'px';
     if (s1) srcPane.scrollTop = srcPane.scrollHeight;
     if (s2) zhPane.scrollTop = zhPane.scrollHeight;
+    pipDirty();
   }
   function showEmpty() {
+    setTimeout(pipDirty, 0);
     srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡</div>';
     zhPane.innerHTML = '<div class="pad"></div><div class="empty">中文翻譯會出現在這裡</div>';
   }
@@ -885,7 +890,8 @@
   var OA_PRICE = 0.0045;               // 美元／每分鐘聲音（OpenAI 官方價格）
   var CR = 16000;                      // 送出去的取樣率
   var HALLU = /^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしくお願いします|お願いします)?|お疲れ様でした|thank you( so much)? for watching|thanks for watching|subtitles by.*|字幕.*|\.+|…+)[。.!！\s]*$/i;
-  function asrMode() { var m = load('asr', 'browser'); if (m === 'soniox') return 'soniox'; return IS_IOS || m === 'openai' ? 'openai' : 'browser'; }
+  // v57：OpenAI 雲端辨識從畫面拿掉（Jason 12/19），以前存的 openai 當 Chrome 內建；iPhone 一律 Soniox
+  function asrMode() { if (IS_IOS) return 'soniox'; return load('asr', 'browser') === 'soniox' ? 'soniox' : 'browser'; }
   function oaKey() { return (load('okey', '') || '').trim(); }
   var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
              noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja',
@@ -1359,7 +1365,7 @@
     var mode = asrMode(), cloudMode = mode === 'openai';
     if (cloudMode && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (mode === 'soniox' && !sxKey()) { askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰'); return; }
-    if (mode === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome 或 iPhone，或在「設定與檢查」改用 OpenAI 雲端辨識'); return; }
+    if (mode === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome，或在「設定與檢查」改用 Soniox 串流辨識'); return; }
     st.running = true;
     st.quickEnds = 0; st.retries = 0; st.hangs = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
@@ -1427,10 +1433,9 @@
     function worst(a, b) { return a === 'bad' || b === 'bad' ? 'bad' : a === 'mid' || b === 'mid' ? 'mid' : 'ok'; }
     // 聽打
     if (IS_IOS) {
-      html += '<li class="grp">聽打</li>' + li(oaKey() ? 'ok' : 'mid', 'OpenAI 雲端辨識：' + (oaKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'openai' ? NOW : ''));
-      html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
-      html += '<li class="grp">翻譯</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰') + (engine() === 'claude' ? NOW : ''));
-      html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流翻譯：' + (asrMode() === 'soniox' ? (sxKey() ? '可以用' : '還沒填 Soniox 金鑰') : '要先選 Soniox 串流辨識') + (engine() === 'soniox' ? NOW : ''));
+      html += '<li class="grp">聽打</li>' + li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰'));
+      html += '<li class="grp">翻譯</li>' + li(sxKey() ? 'ok' : 'mid', 'Soniox 串流翻譯：' + (sxKey() ? '可以用' : '還沒填 Soniox 金鑰'));
+      html += '<li class="grp">會後摘要</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰（只有會後摘要要用）'));
       $('#checks').innerHTML = html; return;
     }
     html += '<li class="grp">聽打</li>';
@@ -1438,7 +1443,6 @@
     if (SR) ['ja', 'en'].forEach(function (l) {
       var a = asrLabel(l); html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
-    html += li(oaKey() ? 'ok' : 'mid', 'OpenAI 雲端辨識：' + (oaKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'openai' ? NOW : ''));
     html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
     // 翻譯
     html += '<li class="grp">翻譯</li>';
@@ -1467,7 +1471,7 @@
     var L = LANGS[st.src].label;
     if (IS_IOS) {   // iPhone：一行就好
       var isx = asrMode() === 'soniox';
-      var miss = [isx ? (sxKey() ? '' : 'Soniox') : (oaKey() ? '' : 'OpenAI'), engine() !== 'claude' || claudeKey() ? '' : 'Claude'].filter(Boolean);
+      var miss = [sxKey() ? '' : 'Soniox'].filter(Boolean);
       var a = cl.sentSec / 60 * OA_PRICE + sxUsd(), s = (st.running ? '正在聽' : '') + L + '｜';
       if (miss.length) s += '還沒填 ' + miss.join('、') + ' 金鑰';
       else if (!cl.sentSec && !sx.sec && !cu.calls) s += st.running ? '等對方講話' : '按開始';
@@ -1488,10 +1492,8 @@
     setStatus(parts.join(' ｜ '));
   }
   function checkBrowser() {
-    if (asrMode() === 'openai' && !oaKey()) {
-      banner(IS_IOS ? 'iPhone 用 OpenAI 雲端辨識聽打。請先按下方「設定」，填入你的 OpenAI API 金鑰。' : '已選 OpenAI 雲端辨識。請先按下方「設定與檢查」，填入你的 OpenAI API 金鑰。');
-    } else if (asrMode() === 'soniox' && !sxKey()) {
-      banner('已選 Soniox 串流辨識。請先按下方「' + SET + '」，填入你的 Soniox API 金鑰。');
+    if (asrMode() === 'soniox' && !sxKey()) {
+      banner(IS_IOS ? 'iPhone 用 Soniox 串流辨識和翻譯。請先按下方「設定」，填入你的 Soniox API 金鑰。' : '已選 Soniox 串流辨識。請先按下方「' + SET + '」，填入你的 Soniox API 金鑰。');
     } else if (!SR && asrMode() === 'browser') {
       banner('這個瀏覽器沒有語音辨識功能。請用電腦版 Chrome、Android 的 Chrome，或 iPhone 的 Safari（iOS 14.5 以上）打開。');
     } else if (engine() === 'claude' && !claudeKey()) {
@@ -1523,7 +1525,7 @@
   });
 
   var fs = parseInt(load('fs', '26'), 10) || 26;
-  function applyFs() { document.documentElement.style.setProperty('--fs', fs + 'px'); store('fs', String(fs)); }
+  function applyFs() { document.documentElement.style.setProperty('--fs', fs + 'px'); store('fs', String(fs)); if (typeof pipDirty === 'function') pipDirty(); }
   $('#fsUp').addEventListener('click', function () { fs = Math.min(64, fs + 3); applyFs(); });
   $('#fsDown').addEventListener('click', function () { fs = Math.max(14, fs - 3); applyFs(); });
   applyFs();
@@ -1601,7 +1603,7 @@
     $('#engineBtn').textContent = '翻譯：' + (e === 'soniox' ? 'Soniox 串流翻譯' : e === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建');
     Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = !HAS_TR && r.value === 'chrome'; });
     $('#engChromeNote').textContent = HAS_TR ? '免費。在這台電腦上用 Chrome 翻譯，講到一半就會先翻。' : '這台裝置沒有，只有電腦版 Chrome 138 以上才有。';
-    $('#claudeBox').hidden = e !== 'claude';
+    $('#claudeBox').hidden = !(e === 'claude' || IS_IOS || st.sumKey);
     updateStatus(); checkBrowser();
   }
   function askKey(msg) {
@@ -1699,10 +1701,6 @@
   }
   function renderAsr() {
     var m = asrMode();
-    if (IS_IOS) {
-      $('#asrBrowserName').textContent = 'iPhone 內建';
-      $('#asrBrowserNote').textContent = '免費。用 iPhone 的語音辨識；比較容易漏字、斷句怪。';
-    }
     $('#asrBtn').textContent = asrBtnLabel(m);
     Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) { r.checked = r.value === m; });
     $('#openaiBox').hidden = m !== 'openai';
@@ -1724,7 +1722,7 @@
     r.addEventListener('change', function () { if (r.checked) setAsr(r.value); });
   });
   // 電腦：Chrome 內建 → OpenAI 雲端辨識 → Soniox 串流辨識 → Chrome 內建
-  $('#asrBtn').addEventListener('click', function () { var m = asrMode(); setAsr(m === 'browser' ? 'openai' : m === 'openai' ? 'soniox' : 'browser'); });
+  $('#asrBtn').addEventListener('click', function () { setAsr(asrMode() === 'browser' ? 'soniox' : 'browser'); });
   var okeyEl = $('#okey');
   okeyEl.value = oaKey();
   okeyEl.addEventListener('input', function () { store('okey', okeyEl.value.trim()); $('#okeyMsg').textContent = ''; renderAsr(); renderChecks(); });
@@ -1799,10 +1797,144 @@
   parseGloss(gEl.value);
   gEl.addEventListener('input', function () { store('gloss', gEl.value); parseGloss(gEl.value); });
 
+
+  /* ---------- 會後摘要（v57）：最近的原文和譯文交給 Claude 產生會議紀要，可複製、下載 ---------- */
+  var sum = { text: '', busy: false, usd: 0, at: 0 };
+  var SUM_MAX = 60000;   // 最多送最近約 6 萬字（一兩個小時的會議）
+  function sumSource() {
+    var segs = st.segs.filter(function (s) { return s.final && s.src && !s.noAsr; }), out = [], n = 0;
+    for (var i = segs.length - 1; i >= 0; i--) {
+      var s = segs[i], line = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + '] ' + punctSrc(s) +
+        (s.zh && !s.err ? '\n→ ' + s.zh : '');
+      if (n + line.length > SUM_MAX && out.length) break;
+      n += line.length + 1; out.unshift(line);
+    }
+    return { text: out.join('\n'), count: out.length, total: segs.length };
+  }
+  function sumPrompt() {
+    return '你是台灣商務會議的記錄。使用者會給你一場會議的逐字稿：每一行是對方說的原文（日文或英文），下一行「→」後面是即時翻譯的中文。\n' +
+      '請用台灣慣用的繁體中文整理成會議紀要。\n' +
+      '規則：\n' +
+      '1. 逐字稿來自語音辨識和即時翻譯，可能有錯字、漏字、斷句不對。以原文為準，譯文只當參考；看得出原意的就照原意寫，看不出來的寫「（不確定）」。\n' +
+      '2. 只寫逐字稿裡有的內容，不要補充或猜測。人名、公司名、數字、日期、金額照原文寫，不要改。\n' +
+      '3. 用純文字，不要用 Markdown 的 #、**、表格。標題用【】，條列用「・」。\n' +
+      '4. 依序寫這幾段（沒有內容的段落寫「無」）：\n' +
+      '【會議摘要】三到五句話說明這場會議談了什麼、結論是什麼。\n' +
+      '【討論重點】依主題條列。\n' +
+      '【決定事項】已經講定的事。\n' +
+      '【待辦事項】誰要做什麼、期限；逐字稿沒說是誰或期限的，寫「未提及」。\n' +
+      '【待確認的問題】還沒結論、要再確認的地方。\n' +
+      (gloss.length ? '5. 這些詞照這樣寫：\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n') : '');
+  }
+  function sumShow(note) {
+    $('#sumBox').hidden = false;
+    $('#sumText').textContent = sum.text || '';
+    $('#sumNote').textContent = note || '';
+    $('#sumCopy').disabled = $('#sumDl').disabled = !sum.text || sum.busy;
+    $('#sumAgain').disabled = sum.busy;
+  }
+  function runSummary() {
+    if (sum.busy) { sumShow($('#sumNote').textContent); return; }
+    if (!claudeKey()) { st.sumKey = true; renderEngine(); askKey('會後摘要用 Claude 產生，請先貼上你自己的 Claude API 金鑰'); return; }
+    var src = sumSource();
+    if (!src.count) { toast('還沒有內容'); return; }
+    sum.busy = true; sum.text = '';
+    var model = claudeModel(), part = src.count < src.total ? '最近的 ' + src.count + ' 句（共 ' + src.total + ' 句）' : src.count + ' 句';
+    sumShow('Claude 正在整理' + part + '，約十幾秒到一分鐘…');
+    getClient().then(function (c) {
+      var params = {
+        model: model,
+        max_tokens: 16000,
+        output_config: { effort: 'medium' },
+        system: sumPrompt(),
+        messages: [{ role: 'user', content: '以下是逐字稿：\n<逐字稿>\n' + src.text + '\n</逐字稿>\n\n請整理成會議紀要。' }]
+      };
+      var stream;
+      if (model === 'claude-sonnet-5-5') { params.betas = ['server-side-fallback-2026-07-01']; params.fallbacks = 'default'; stream = c.beta.messages.stream(params); }
+      else stream = c.messages.stream(params);
+      var acc = '';
+      stream.on('text', function (d) { acc += d; sum.text = toTW(acc); $('#sumText').textContent = sum.text; });
+      return stream.finalMessage().then(function (m) {
+        if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
+        var u = m.usage || {}, pr = CLAUDE_PRICE[m.model] || CLAUDE_PRICE[model] || CLAUDE_PRICE['claude-haiku-5-5'];
+        var usd = (((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)) * pr[0] + (u.output_tokens || 0) * pr[1]) / 1e6;
+        sum.usd += usd; sum.at = Date.now();
+        sum.text = toTW(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('').trim());
+        sum.busy = false;
+        sumShow('整理了' + part + '，用 ' + MODELS[model].replace(/（.*/, '') + '，這次約 ' + money(usd) + '。內容來自語音辨識和即時翻譯，重要的數字和名字請再對一下。');
+      });
+    }).catch(function (e) {
+      sum.busy = false;
+      sumShow('✗ 沒有產生摘要' + (e && e.refusal ? '（Claude 沒有整理這段內容）' : claudeErrText(e)));
+    });
+  }
+  $('#sumBtn').addEventListener('click', function () { if (sum.text && !sum.busy && $('#sumBox').hidden) sumShow('上一次的摘要。要包含新的內容，請按「重新產生」。'); else runSummary(); });
+  $('#sumAgain').addEventListener('click', runSummary);
+  $('#sumClose').addEventListener('click', function () { $('#sumBox').hidden = true; });
+  $('#sumBox').addEventListener('click', function (e) { if (e.target === this) this.hidden = true; });
+  $('#sumCopy').addEventListener('click', function () {
+    if (!sum.text) return;
+    navigator.clipboard.writeText(sum.text).then(function () { toast('已複製摘要'); }).catch(function () { toast('複製失敗，請改用下載'); });
+  });
+  $('#sumDl').addEventListener('click', function () {
+    if (!sum.text) return;
+    var d = new Date(sum.at || Date.now());
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + sum.text + '\n'], { type: 'text/plain;charset=utf-8' }));
+    a.download = '會議紀要-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt';
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  });
+
+  /* ---------- 子母畫面（v57）：Chrome 的 Document Picture-in-Picture，字幕放進小視窗浮在 Zoom 上面；沒有中線，雙語 ---------- */
+  var HAS_PIP = !IS_IOS && 'documentPictureInPicture' in window;
+  var pip = { win: null, t: null };
+  function pipDirty() { if (pip && pip.win && !pip.t) pip.t = setTimeout(renderPip, 60); }
+  function renderPip() {
+    pip.t = null;
+    var w = pip.win; if (!w || w.closed) { pip.win = null; return; }
+    var box = w.document.getElementById('subs'); if (!box) return;
+    var css = w.document.getElementById('pipcss'), ct = pipCss(); if (css && css.textContent !== ct) css.textContent = ct;
+    var segs = st.segs.filter(function (s) { return s.src || s.zh; }).slice(-8), html = '';
+    segs.forEach(function (s) {
+      var src = s.final ? punctSrc(s) : (s.src || ''), zh = s.err ? '' : (s.zh || '');
+      html += '<div class="ln' + (s.final ? '' : ' live') + '"><div class="src">' + esc(src) + '</div>' +
+        (zh ? '<div class="zh' + (s.final && s.done ? '' : ' wait') + '">' + esc(zh) + '</div>' : '') + '</div>';
+    });
+    box.innerHTML = html || '<div class="empty">按 🎤 開始後，字幕會出現在這裡</div>';
+    box.scrollTop = box.scrollHeight;
+  }
+  function pipFs() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs')) || 22; }
+  function openPip() {
+    if (pip.win) { pip.win.close(); return; }
+    window.documentPictureInPicture.requestWindow({ width: 560, height: 240 }).then(function (w) {
+      pip.win = w;
+      var d = w.document;
+      d.title = '開會即時翻譯 字幕';
+      var css = d.createElement('style'); css.id = 'pipcss';
+      d.head.appendChild(css);
+      var box = d.createElement('div'); box.id = 'subs'; d.body.appendChild(box);
+      w.addEventListener('pagehide', function () { pip.win = null; $('#pipBtn').textContent = '子母畫面'; $('#pipBtn').classList.remove('on'); });
+      $('#pipBtn').textContent = '關閉子母畫面'; $('#pipBtn').classList.add('on');
+      renderPip();
+    }).catch(function (e) { toast('開不了子母畫面' + (e && e.message ? '（' + e.message + '）' : '')); });
+  }
+  // 字的大小跟著主畫面的 A−／A＋
+  function pipCss() {
+    var f = pipFs() * 0.75;
+    return 'html,body{margin:0;height:100%;background:#111;color:#fff;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif}' +
+        '#subs{height:100%;overflow-y:auto;padding:8px 14px;box-sizing:border-box;display:flex;flex-direction:column}' +
+        '#subs>:first-child{margin-top:auto}' +
+        '.ln{margin:0 0 10px}.src{font-size:' + Math.round(f * 0.8) + 'px;color:#bbb;line-height:1.35}' +
+        '.zh{font-size:' + Math.round(f) + 'px;font-weight:600;line-height:1.4}.wait,.live .src{color:#999}.live .zh{color:#ccc}' +
+        '.empty{color:#999;font-size:16px;margin:auto}';
+  }
+  if (HAS_PIP) { $('#pipBtn').hidden = false; $('#pipBtn').addEventListener('click', openPip); }
+
   /* ---------- 啟動 ---------- */
   if (IS_IOS) {   // iPhone：短一點的字，排成一行
-    $('#setupBtn').textContent = '設定'; $('#copyBtn').textContent = '複製'; $('#dlBtn').textContent = '下載'; $('#showSrcTxt').textContent = '原文';
-    $('#checkTitle').textContent = '這台 iPhone 能不能用'; $('#asrTitle').textContent = '語音辨識'; $('#engTitle').textContent = '翻譯'; $('#oaNote').textContent = '網頁自己錄音，每講完一段（或最多約 12 秒）送到 OpenAI 轉成文字，再翻成中文。字幕會慢幾秒，要付費。';
+    $('#setupBtn').textContent = '設定'; $('#copyBtn').textContent = '複製'; $('#dlBtn').textContent = '下載'; $('#showSrcTxt').textContent = '原文'; $('#sumBtn').textContent = '摘要';
+    $('#checkTitle').textContent = '這台 iPhone 能不能用'; $('#asrTitle').textContent = '語音辨識'; $('#engTitle').textContent = '翻譯';
   }
   layoutSplit();
   renderKeySaved();

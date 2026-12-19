@@ -124,3 +124,9 @@ button[hidden]{display:none!important}
 .pane:has(> .empty) > .pad{display:none}
 .pane > .empty{margin:auto 0;padding:0 12px;font-size:16px;line-height:1.8;color:var(--muted)}
 .empty .nw{white-space:nowrap}
+
+/* v57：OpenAI 雲端辨識從畫面拿掉（程式留著）；iPhone 才顯示的說明 */
+.gone{display:none!important}
+.ios-only{display:none}.ios .ios-only{display:block}
+/* 會後摘要 */
+.sumText{white-space:pre-wrap;font-size:15px;line-height:1.75;max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;background:var(--bg)}

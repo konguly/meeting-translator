@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=56">
+<link rel="stylesheet" href="app.css?v=57">
 </head>
 <body>
 <header id="top">
@@ -40,8 +40,10 @@
   <label class="chk"><input type="checkbox" id="showSrc" checked> <span id="showSrcTxt">顯示原文</span></label>
   <button type="button" id="asrBtn" title="切換聽打（語音辨識）方式">聽打：Chrome 內建</button>
   <button type="button" id="engineBtn" title="切換翻譯方式">翻譯：Chrome 內建</button>
+  <button type="button" id="pipBtn" hidden title="把字幕放進小視窗，可以浮在 Zoom 上面">子母畫面</button>
   <button type="button" id="setupBtn">設定與檢查</button>
   <span class="sp"></span>
+  <button type="button" id="sumBtn" title="把最近的原文和譯文交給 Claude 產生會議紀要">會後摘要</button>
   <button type="button" id="copyBtn">複製全部</button>
   <button type="button" id="dlBtn">下載文字檔</button>
   <button type="button" id="clearBtn">清除</button>
@@ -60,8 +62,7 @@
     語音辨識若顯示「Google 雲端」，代表聲音會送到 Google 轉成文字；可以按「下載本機語音辨識」試試看能不能改在電腦上做。</p>
     <h3 id="asrTitle">語音辨識方式</h3>
     <label class="eng no-ios"><input type="radio" name="asr" value="browser"> <b id="asrBrowserName">Chrome 內建</b> <span id="asrBrowserNote" class="note">免費。在這台電腦上用 Chrome 的語音辨識，講話時馬上出字。</span></label>
-    <label class="eng"><input type="radio" name="asr" value="openai"> <b>OpenAI 雲端辨識</b> <span id="oaNote" class="note">網頁自己錄音，每講完一段（或最多約 12 秒）送到 OpenAI 轉成文字，再翻成中文。不靠 Chrome 內建或 iPhone 內建的辨識，但字幕會慢幾秒，要付費。</span></label>
-    <div id="openaiBox" class="claudeBox" hidden>
+    <div id="openaiBox" class="claudeBox gone" hidden>
       <p class="note"><b>每個人用自己的 OpenAI API 金鑰。</b>和 Claude 金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
       <label class="fld">你的 OpenAI API 金鑰
         <span class="keyrow"><input type="password" id="okey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk- 開頭的金鑰"><button type="button" id="okeyShow">顯示</button></span>
@@ -72,7 +73,7 @@
       <p class="note">還沒有金鑰：打開 OpenAI 的 <a href="https://platform.openai.com/" target="_blank" rel="noopener">API Platform</a> 網站，註冊並儲值後，建立一把 API 金鑰，複製後貼到上面，再按「測試金鑰」。</p>
       <p class="note">用的是 OpenAI 的 gpt-transcribe 模型，官方價格每分鐘聲音 0.0045 美元（一小時約 0.27 美元，約台幣 9 塊），只算送出去的聲音，安靜沒講話的時間不送。翻譯的 Claude 費用另外算。實際以 OpenAI 的帳單為準。</p>
     </div>
-    <label class="eng"><input type="radio" name="asr" value="soniox"> <b>Soniox 串流辨識</b>（試用中） <span class="note">聲音一直送到 Soniox，邊講邊出字，有標點；一句話什麼時候講完由 Soniox 判斷，再翻成中文。要付費。</span></label>
+    <label class="eng"><input type="radio" name="asr" value="soniox"> <b>Soniox 串流辨識</b> <span class="note">聲音一直送到 Soniox，邊講邊出字，有標點；一句話什麼時候講完由 Soniox 判斷，再翻成中文。要付費。</span></label>
     <div id="sonioxBox" class="claudeBox" hidden>
       <p class="note"><b>每個人用自己的 Soniox API 金鑰。</b>和其他金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
       <label class="fld">你的 Soniox API 金鑰
@@ -86,8 +87,9 @@
     </div>
     <h3 id="engTitle">翻譯方式</h3>
     <label class="eng no-ios"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
-    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">送到 Claude 翻成中文，手機、平板也能用。每句講完約一兩秒出中文，要付費。</span></label>
+    <label class="eng no-ios"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">送到 Claude 翻成中文，手機、平板也能用。每句講完約一兩秒出中文，要付費。</span></label>
     <div id="claudeBox" class="claudeBox" hidden>
+      <p class="note ios-only"><b>「會後摘要」用 Claude 產生紀要，要填 Claude API 金鑰。</b>翻譯用 Soniox，不用這把金鑰。</p>
       <p class="note"><b>每個人用自己的 API 金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到你的金鑰，費用也各自記在自己的帳戶。</p>
       <label class="fld">你的 Claude API 金鑰
         <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk-ant- 開頭的金鑰"><button type="button" id="keyShow">顯示</button></span>
@@ -104,10 +106,19 @@
       <p class="note">還沒有金鑰：用電腦或手機打開 Anthropic 的 <a href="https://platform.claude.com/" target="_blank" rel="noopener">Claude Console</a> 網站，註冊並儲值後，到「<a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">API Keys</a>」建立一把金鑰，複製後貼到上面，再按「測試金鑰」。</p>
       <p class="note">翻譯時直接從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；估計一場一小時的會議，Haiku 大約幾塊台幣，Sonnet 大約幾十塊，實際以 Anthropic Console 的帳單為準。</p>
     </div>
-    <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b>（試用中） <span class="note">只能配「Soniox 串流辨識」，選了聽打會一起換過去。譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
+    <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b> <span class="note">只能配「Soniox 串流辨識」，選了聽打會一起換過去。譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
     <h3>詞彙表</h3>
     <p class="note">人名、公司名、產品名翻錯時，在這裡寫固定譯法，一行一個，格式「原文 = 中文」。例如：<br>Tanaka = 田中<br>エムテック = M-Tech</p>
     <textarea id="glossary" rows="6" spellcheck="false" placeholder="Tanaka = 田中"></textarea>
+  </div>
+</div>
+
+<div id="sumBox" class="setup" hidden>
+  <div class="panel">
+    <div class="phead"><b>會後摘要</b><button type="button" id="sumClose" class="x" aria-label="關閉">✕</button></div>
+    <p id="sumNote" class="note"></p>
+    <div id="sumText" class="sumText"></div>
+    <p class="btns"><button type="button" id="sumCopy" class="primary">複製</button><button type="button" id="sumDl">下載</button><button type="button" id="sumAgain">重新產生</button></p>
   </div>
 </div>
 
@@ -122,6 +133,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=56"></script>
+<script src="app.js?v=57"></script>
 </body>
 </html>
