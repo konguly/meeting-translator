@@ -873,6 +873,12 @@
   var FRAME_MS = 85;
   var PREROLL_MS = 1500;               // 開始講話前保留的聲音（v46）
 
+  // v50：iPhone 回到 v36 的收音設定（開回音消除、降噪）。v40 為了電腦播的聲音關掉回音消除，
+  // 但 iPhone Safari 關掉後收音可能幾乎沒聲音，Jason 12/19 在 iPhone 試一句都沒出現。電腦照舊不開。
+  function micConstraints() {
+    return IS_IOS ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+                  : { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 };
+  }
   function startCloud() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { stopAll('這個瀏覽器不能錄音'); return; }
     var AC = window.AudioContext || window.webkitAudioContext;
@@ -887,7 +893,7 @@
       if (ctx.state === 'suspended') { try { ctx.resume(); } catch (e) {} }
       if (!cl.frames) reconnectMic();
     }, 3000);
-    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
+    navigator.mediaDevices.getUserMedia({ audio: micConstraints() }).then(function (stream) {
       if (!cl.on || cl.ctx !== ctx) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
       cl.stream = stream; cl.gumTries = 0;
       var src = ctx.createMediaStreamSource(stream);
