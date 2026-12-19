@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=55">
+<link rel="stylesheet" href="app.css?v=56">
 </head>
 <body>
 <header id="top">
@@ -104,6 +104,7 @@
       <p class="note">還沒有金鑰：用電腦或手機打開 Anthropic 的 <a href="https://platform.claude.com/" target="_blank" rel="noopener">Claude Console</a> 網站，註冊並儲值後，到「<a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">API Keys</a>」建立一把金鑰，複製後貼到上面，再按「測試金鑰」。</p>
       <p class="note">翻譯時直接從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；估計一場一小時的會議，Haiku 大約幾塊台幣，Sonnet 大約幾十塊，實際以 Anthropic Console 的帳單為準。</p>
     </div>
+    <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b>（試用中） <span class="note">只能配「Soniox 串流辨識」，選了聽打會一起換過去。譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
     <h3>詞彙表</h3>
     <p class="note">人名、公司名、產品名翻錯時，在這裡寫固定譯法，一行一個，格式「原文 = 中文」。例如：<br>Tanaka = 田中<br>エムテック = M-Tech</p>
     <textarea id="glossary" rows="6" spellcheck="false" placeholder="Tanaka = 田中"></textarea>
@@ -121,6 +122,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=55"></script>
+<script src="app.js?v=56"></script>
 </body>
 </html>
