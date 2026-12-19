@@ -1280,7 +1280,10 @@
   document.body.classList.toggle('nosrc', !showSrc);
   $('#showSrc').addEventListener('change', function () {
     showSrc = this.checked; store('showSrc', showSrc ? '1' : '0');
+    var e2 = atEnd(zhPane);
     document.body.classList.toggle('nosrc', !showSrc);
+    // 版面變了以後，原本在看最新的就捲回最新一行
+    setTimeout(function () { if (e2) scrollEnd(); layoutSplit(); }, 50);
   });
 
   function transcript() {

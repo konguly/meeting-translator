@@ -53,6 +53,8 @@ body.dragging{cursor:row-resize;user-select:none;-webkit-user-select:none}
 .ln.wait{color:var(--muted)}
 .ln.live{color:var(--muted);border-left-color:var(--orange)}
 body.nosrc .srcPane,body.nosrc .divider{display:none}
+/* v53：關掉原文時中文區佔滿（以前中文還是只有原來的一半高度，下面空著、字被切掉） */
+body.nosrc .zhPane{flex-grow:1!important}
 .pane .empty{margin:0 0 20px;font-size:15px}
 .empty{color:var(--muted);text-align:center;margin-top:60px;line-height:1.9;font-size:16px}
 .seg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0}
