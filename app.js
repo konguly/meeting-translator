@@ -1212,6 +1212,7 @@
   }
   function sxError(j, ws) {
     var c = j.error_code, m;
+    if (c === 400 && /no audio/i.test(j.error_message || '')) { ws._fatal = true; sx.ws = null; try { ws.close(); } catch (e) {} if (sx.closing) sxDone(); else if (sx.on && st.running) sxRetry('Soniox 沒收到聲音'); return; }   // 剛開始就按停止
     if (c === 401 || c === 403) m = 'Soniox 金鑰不對或沒有即時辨識的權限，請到「' + SET + '」更換';
     else if (c === 402) m = 'Soniox 帳戶額度或預算用完了，請到 Soniox Console 儲值';
     else if (c === 429) m = 'Soniox 同時連線太多或送太快（429）';
@@ -1700,12 +1701,14 @@
     function end(t) { if (done) return; done = true; msg.textContent = t; try { ws.close(); } catch (e) {} }
     try { ws = new WebSocket(SX_URL, ['soniox-api-key', key]); } catch (e) { end('✗ 連不上 Soniox'); return; }
     var t0 = setTimeout(function () { end('✗ Soniox 10 秒都沒回應，請檢查網路'); }, 10000);
-    ws.onopen = function () { ws.send(JSON.stringify({ model: SX_MODEL, audio_format: 'pcm_s16le', sample_rate: CR, num_channels: 1, language_hints: ['ja'] })); ws.send(''); };
+    // v55：只送設定就結束，Soniox 會回 400「No audio received」；先送 0.5 秒的安靜再結束
+    ws.onopen = function () { ws.send(JSON.stringify({ model: SX_MODEL, audio_format: 'pcm_s16le', sample_rate: CR, num_channels: 1, language_hints: ['ja'] })); ws.send(new ArrayBuffer(CR)); ws.send(''); };
     ws.onmessage = function (ev) {
       var j = null; try { j = JSON.parse(ev.data); } catch (e) { return; }
       clearTimeout(t0);
       if (j.error_code === 401 || j.error_code === 403) end('✗ 金鑰不對，或這把金鑰沒有「即時語音辨識」的權限');
       else if (j.error_code === 402) end('✗ 金鑰可以用，但帳戶額度用完了，請到 Soniox Console 儲值');
+      else if (j.error_code === 400 && /no audio/i.test(j.error_message || '')) end('✓ 金鑰可以用，也能用 ' + SX_MODEL + '。');   // 金鑰已通過，只是聲音太少
       else if (j.error_code) end('✗ Soniox 回覆錯誤 ' + j.error_code + '：' + (j.error_message || ''));
       else if (j.finished) end('✓ 金鑰可以用，也能用 ' + SX_MODEL + '。');
     };
