@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=53">
+<link rel="stylesheet" href="app.css?v=54">
 </head>
 <body>
 <header id="top">
@@ -72,6 +72,18 @@
       <p class="note">還沒有金鑰：打開 OpenAI 的 <a href="https://platform.openai.com/" target="_blank" rel="noopener">API Platform</a> 網站，註冊並儲值後，建立一把 API 金鑰，複製後貼到上面，再按「測試金鑰」。</p>
       <p class="note">用的是 OpenAI 的 gpt-transcribe 模型，官方價格每分鐘聲音 0.0045 美元（一小時約 0.27 美元，約台幣 9 塊），只算送出去的聲音，安靜沒講話的時間不送。翻譯的 Claude 費用另外算。實際以 OpenAI 的帳單為準。</p>
     </div>
+    <label class="eng"><input type="radio" name="asr" value="soniox"> <b>Soniox 串流辨識</b>（試用中） <span class="note">聲音一直送到 Soniox，邊講邊出字，有標點；一句話什麼時候講完由 Soniox 判斷，再翻成中文。要付費。</span></label>
+    <div id="sonioxBox" class="claudeBox" hidden>
+      <p class="note"><b>每個人用自己的 Soniox API 金鑰。</b>和其他金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
+      <label class="fld">你的 Soniox API 金鑰
+        <span class="keyrow"><input type="password" id="skey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 Soniox 的金鑰"><button type="button" id="skeyShow">顯示</button></span>
+      </label>
+      <p id="skeySaved" class="note"></p>
+      <p class="btns"><button type="button" id="skeyTest">測試金鑰</button><button type="button" id="skeyChange">更換金鑰</button><button type="button" id="skeyDel">刪除金鑰</button></p>
+      <p id="skeyMsg" class="note"></p>
+      <p class="note">還沒有金鑰：打開 <a href="https://console.soniox.com/" target="_blank" rel="noopener">Soniox Console</a>，註冊並儲值後，在專案的「API Keys」建立一把金鑰（權限只要勾「Speech-to-text, real-time」就好，萬一外流損失比較小），複製後貼到上面，再按「測試金鑰」。建議在 Console 設一個每月用量上限。</p>
+      <p class="note">用的是 Soniox 的 stt-rt-v6 模型，一小時約 0.12 美元（約台幣 4 塊）。按開始到按停止之間一直連著線，沒人講話的時間也算錢。詞彙表裡的原文會告訴 Soniox，讓人名、公司名比較容易聽對。翻譯的費用另外算。實際以 Soniox 的帳單為準。</p>
+    </div>
     <h3 id="engTitle">翻譯方式</h3>
     <label class="eng no-ios"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
     <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">送到 Claude 翻成中文，手機、平板也能用。每句講完約一兩秒出中文，要付費。</span></label>
@@ -109,6 +121,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=53"></script>
+<script src="app.js?v=54"></script>
 </body>
 </html>

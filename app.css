@@ -113,7 +113,7 @@ button[hidden]{display:none!important}
 #clearBtn.sure{background:#c0392b;color:#fff;border-color:#c0392b}
 .checks .grp{color:var(--muted,#888);font-weight:700;font-size:14px;margin-top:6px;list-style:none}.checks .grp:first-child{margin-top:0}.checks .sub{padding-left:1.6em;font-size:14px}
 /* iPhone：只有一種聽打、一種翻譯，不用選；下方按鈕排成一行；上方狀態一行 */
-.ios .no-ios,.ios #asrBtn,.ios #engineBtn,.ios input[name=asr],.ios input[name=engine]{display:none!important}
+.ios .no-ios,.ios #asrBtn,.ios #engineBtn,.ios input[name=engine]{display:none!important}
 .ios .eng{cursor:default}.ios .eng .note{margin-left:0}
 .ios footer{flex-wrap:nowrap;gap:5px;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
 .ios footer button{padding:8px 0;flex:1 1 0;min-width:0;font-size:15px;white-space:nowrap}
