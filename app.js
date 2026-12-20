@@ -1141,7 +1141,7 @@
   }
   // v89：Chrome 本機辨識的中文不一定認得 zh-TW（Jason 12/20：裝好後一開始就 language-not-supported）。
   // 本機用的中文代碼依序試 zh-TW → cmn-Hant-TW → zh-CN（簡體再轉台灣繁體）；雲端一律用 zh-TW
-  var ZH_TAGS = ['zh-TW', 'cmn-Hant-TW', 'zh-CN'];
+  var ZH_TAGS = ['zh-TW', 'cmn-Hant-TW', 'zh-Hant-TW', 'zh-CN', 'cmn-Hans-CN', 'zh'];
   function recTag(lang) { if (lang !== 'zh') return LANGS[lang].rec; var t = load('zhTag', 'zh-TW'); return ZH_TAGS.indexOf(t) >= 0 ? t : 'zh-TW'; }
   function asrMem() { try { return JSON.parse(load('asrInst', '{}')) || {}; } catch (e) { return {}; } }
   // v87：清掉 v79–v86 記住的「本機辨識不能用」，改回已安裝，重新打開網頁就再試本機辨識
@@ -2065,7 +2065,35 @@
   });
   $('#prepAsr').addEventListener('click', function () {
     if (!SR || typeof SR.install !== 'function') return;
-    ['ja', 'en', 'zh'].forEach(function (l) {
+    // v91：中文的每一種代碼都在這次點擊裡試裝，再問 Chrome，第一個變成 available 的就用它
+    //（Jason 12/20：zh-TW 的 install 回 true，但 Chrome 一直說 downloadable，什麼都沒下載）
+    if (st.asrLocal.zh !== 'downloading') {
+      if (st.localOff) delete st.localOff.zh;
+      st.asrLocal.zh = 'downloading'; renderChecks();
+      Promise.all(ZH_TAGS.map(function (t) {
+        return Promise.resolve(SR.install({ langs: [t], processLocally: true })).then(function (ok) {
+          return Promise.resolve(SR.available({ langs: [t], processLocally: true })).then(function (a) { asrLog('中文 ' + t + '：install 回 ' + ok + '，Chrome 說 ' + a); return a; });
+        }, function (e) { asrLog('中文 ' + t + '：install 失敗 ' + (e && e.message || e)); return 'error'; });
+      })).then(function (res) {
+        var i = res.indexOf('available');
+        if (i >= 0) { store('zhTag', ZH_TAGS[i]); st.asrLocal.zh = 'available'; asrMemSet('zh', 1); asrLog('中文本機辨識用 ' + ZH_TAGS[i]); toast('中文本機辨識可以用了（' + ZH_TAGS[i] + '）'); }
+        else {
+          st.asrLocal.zh = 'unavailable'; asrMemSet('zh', null); asrLog('中文本機辨識：現在每一種代碼都不能用，先用 Google 雲端（20 秒內再查兩次）');
+          toast('中文本機辨識還不能用，先用 Google 雲端');
+          [5000, 20000].forEach(function (ms) {   // 下載可能要一點時間：晚點再問一次
+            setTimeout(function () {
+              Promise.all(ZH_TAGS.map(function (t) { return Promise.resolve(SR.available({ langs: [t], processLocally: true })).catch(function () { return 'error'; }); })).then(function (r2) {
+                asrLog('中文本機再查（' + ms / 1000 + ' 秒後）：' + ZH_TAGS.map(function (t, k) { return t + '=' + r2[k]; }).join('、'));
+                var j = r2.indexOf('available');
+                if (j >= 0 && st.asrLocal.zh !== 'available') { store('zhTag', ZH_TAGS[j]); st.asrLocal.zh = 'available'; asrMemSet('zh', 1); toast('中文本機辨識可以用了（' + ZH_TAGS[j] + '），下一段開始用'); renderChecks(); }
+              });
+            }, ms);
+          });
+        }
+        renderChecks();
+      });
+    }
+    ['ja', 'en'].forEach(function (l) {
       if (st.asrLocal[l] === 'downloading') return;
       if (st.localOff) delete st.localOff[l];
       st.asrLocal[l] = 'downloading'; renderChecks();
