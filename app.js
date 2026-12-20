@@ -676,12 +676,13 @@
   var PC_LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
   var PC_MB = 268;
   var pc = { state: 'off', tagger: null, pct: 0, busy: false, again: null, ms: [], cached: false, err: '' };
-  function pcOn() { return !IS_IOS && load('punct', '0') === '1'; }
+  // v70：不用勾選，下載過就一直自動啟用（Jason：下載一次按鈕就消失，不用開關、不用刪除）
+  function pcOn() { return !IS_IOS; }
   function pcActive() { return pcOn() && pc.state === 'ready' && asrMode() === 'browser'; }
   function pcCheckCached() {
     if (IS_IOS || !self.caches || !caches.open) return Promise.resolve(false);
     return caches.open('transformers-cache').then(function (c) { return c.keys(); }).then(function (keys) {
-      pc.cached = keys.some(function (r) { return r.url.indexOf(PC_MODEL) >= 0 && /model_quantized\.onnx/.test(r.url); });
+      pc.cached = keys.some(function (r) { return r.url.indexOf(PC_MODEL) >= 0 && /\.onnx/.test(r.url); });
       return pc.cached;
     }).catch(function () { return false; });
   }
@@ -694,19 +695,13 @@
         if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); } }
       } });
     }).then(function (t) {
-      pc.tagger = t; pc.state = 'ready'; pc.cached = true;
+      pc.tagger = t; pc.state = 'ready'; pc.cached = true; store('punctDl', '1');
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // 請瀏覽器不要自己清掉模型
       return t('hello', { ignore_labels: [] });   // 先跑一次，第一句才不會慢
     }).then(function () { renderPunct(); renderChecks(); updateStatus(); })
       .catch(function (e) { pc.state = 'error'; pc.tagger = null; pc.err = String(e && e.message || e).slice(0, 120); renderPunct(); renderChecks(); });
   }
-  function pcDelete() {
-    pc.tagger = null; pc.state = 'off'; pc.cached = false; store('punct', '0');
-    var done = function () { renderPunct(); renderChecks(); toast('補標點模型已刪除'); };
-    if (!self.caches) { done(); return; }
-    caches.open('transformers-cache').then(function (c) {
-      return c.keys().then(function (keys) { return Promise.all(keys.filter(function (r) { return r.url.indexOf(PC_MODEL) >= 0; }).map(function (r) { return c.delete(r); })); });
-    }).catch(function () {}).then(done);
-  }
+
   var PC_CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
   // 跑模型：回傳要插入的標點（原文位置）和英文要改大寫的字
   function pcPunct(text) {
@@ -863,18 +858,14 @@
     if (rest) { var r = curSeg(lang); r.base = ''; r.live = rest; updCur(); }
   }
   function renderPunct() {
-    var box = $('#punctBox'); if (!box) return;
-    var on = pcOn(), msg = '';
-    $('#punctOn').checked = on;
-    if (pc.state === 'loading') msg = pc.cached ? '載入中…' : '下載中 ' + pc.pct + '%（約 ' + PC_MB + ' MB，只要下載一次）';
-    else if (pc.state === 'ready') msg = on ? '已開啟' + (pc.ms.length ? '，每次約 ' + Math.round(pc.ms.reduce(function (a, b) { return a + b; }, 0) / pc.ms.length) + ' 毫秒' : '') : '模型已下載，現在沒開';
-    else if (pc.state === 'error') msg = '模型載不起來（' + pc.err + '），先用停頓斷句';
-    else if (on && !pc.cached) msg = '要先下載模型（約 ' + PC_MB + ' MB）才能用';
-    else if (pc.cached) msg = '模型已下載';
-    $('#punctMsg').textContent = msg;
-    $('#punctDl').hidden = !(on && !pc.cached && pc.state !== 'loading' && pc.state !== 'ready');
-    $('#punctDel').hidden = !(pc.cached && pc.state !== 'loading');
+    var dl = $('#punctDl'), m = $('#punctMsg'); if (!dl) return;
+    var msg = '';
+    if (pc.state === 'loading') msg = pc.cached ? '補標點小模型載入中…' : '補標點小模型下載中 ' + pc.pct + '%（約 ' + PC_MB + ' MB，只要下載一次）';
+    else if (pc.state === 'error') msg = '補標點小模型載不起來（' + pc.err + '），先用停頓斷句';
+    m.textContent = msg; m.hidden = !msg;
+    dl.hidden = IS_IOS || pc.cached || pc.state === 'loading' || pc.state === 'ready' || pc.state === 'checking';
   }
+
   // v49：Chrome 內建辨識沒有標點：定稿的句子顯示時補上句尾標點（原文不改，斷句規則照舊）
   var EN_Q = /^(what|why|how|where|when|who|whom|which|is|are|am|was|were|do|does|did|can|could|would|should|will|shall|have|has|may|might|isn't|aren't|don't|doesn't|didn't|won't|wouldn't|can't|couldn't|shouldn't|haven't|hasn't)\b/i;
   var EN_TAGQ = /\b(isn't it|aren't they|aren't you|don't you|doesn't it|didn't you|won't you|right|is it|are you|do you|can you)$/i;
@@ -1045,12 +1036,26 @@
     if (!SR || typeof SR.available !== 'function') { st.asrLocal[lang] = 'none'; return Promise.resolve(); }
     if (st.localOff && st.localOff[lang]) return Promise.resolve();
     return Promise.resolve(SR.available({ langs: [LANGS[lang].rec], processLocally: true })).then(function (a) {
+      // v70：Chrome 有時對已經下載過的語言也回報「可下載」。這台裝置記得下載過的，就直接再裝一次
+      // （已經裝好時 Chrome 不會真的下載，也不用按按鈕）；下載過但失敗的語言不再顯示下載按鈕。
+      var mem = asrMem();
+      if (a === 'downloadable' && mem[lang] === 0) a = 'unavailable';
+      if (a === 'downloadable' && mem[lang] === 1 && typeof SR.install === 'function') {
+        st.asrLocal[lang] = 'downloading';
+        return Promise.resolve(SR.install({ langs: [LANGS[lang].rec], processLocally: true })).then(function (ok) {
+          st.asrLocal[lang] = ok ? 'available' : 'downloadable';
+          if (!ok) asrMemSet(lang, null);
+        }, function () { st.asrLocal[lang] = 'downloadable'; });
+      }
       st.asrLocal[lang] = a;
+      if (a === 'available') asrMemSet(lang, 1);
     }).catch(function () { st.asrLocal[lang] = 'none'; });
   }
+  function asrMem() { try { return JSON.parse(load('asrInst', '{}')) || {}; } catch (e) { return {}; } }
+  function asrMemSet(lang, v) { var m = asrMem(); if (v === null) delete m[lang]; else m[lang] = v; store('asrInst', JSON.stringify(m)); }
 
   // 本機辨識在這頁不能用：這個語言改用 Google 雲端辨識，直到重新整理
-  function localFail(lang) { st.asrLocal[lang] = 'downloadable'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
+  function localFail(lang) { st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
   function startRec() {
     var lang = st.src;
     var r = new SR();
@@ -1721,7 +1726,9 @@
     if (!SR) return ['bad', '不支援'];
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
-    if (a === 'downloading') return ['mid', 'Google 雲端（本機辨識下載中）'];
+    if (a === 'downloading') return ['mid', 'Google 雲端（本機辨識準備中）'];
+    if (a === 'unavailable' && !IS_IOS) return ['mid', 'Google 雲端（這台電腦的 Chrome 沒有本機辨識）'];
+    if (a === 'failed') return ['mid', 'Google 雲端（本機辨識這次不能用，重新整理後再試）'];
     if (IS_IOS) return ['ok', 'iPhone 內建語音辨識，需要網路；停頓時會自己停，網頁會自動接上'];
     return ['mid', 'Chrome 內建，透過 Google 雲端辨識（需要網路）'];
   }
@@ -1743,7 +1750,7 @@
       var a = asrLabel(l); a = [a[0], a[1] + '；不分說話者'];   // v68：Chrome 內建三種語言都不分說話者
       html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
-    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? (pcOn() ? '已開啟' : '已下載，沒開') : pc.state === 'loading' ? '載入中' : pc.state === 'error' ? '載不起來，用停頓斷句' : pcOn() ? '要先下載（約 ' + PC_MB + ' MB）' : '沒開'));
+    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? '已開啟' : pc.state === 'loading' ? (pc.cached ? '載入中' : '下載中') : pc.state === 'error' ? '載不起來，用停頓斷句' : pc.state === 'checking' ? '檢查中' : '還沒下載（按下面的「下載補標點小模型」）'));
     html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
     // 翻譯
     html += '<li class="grp">翻譯</li>';
@@ -1904,6 +1911,7 @@
       st.asrLocal[l] = 'downloading'; renderChecks();
       Promise.resolve(SR.install({ langs: [LANGS[l].rec], processLocally: true })).then(function (ok) {
         st.asrLocal[l] = ok ? 'available' : 'unavailable';
+        asrMemSet(l, ok ? 1 : 0);
         if (!ok) toast(LANGS[l].label + '本機辨識無法下載，會繼續用 Google 雲端');
       }).catch(function () { st.asrLocal[l] = 'unavailable'; }).then(renderChecks);
     });
@@ -2278,18 +2286,8 @@
   if (HAS_PIP) { $('#pipBtn').hidden = false; $('#pipBtn').addEventListener('click', openPip); }
 
   // v67：補標點小模型的開關（下載前要按「下載模型」才會下載）
-  $('#punctOn').addEventListener('change', function () {
-    store('punct', this.checked ? '1' : '0');
-    if (this.checked) { pcCheckCached().then(function (hit) { if (hit) pcLoad(); renderPunct(); renderChecks(); }); }
-    renderPunct(); renderChecks();
-  });
-  $('#punctDl').addEventListener('click', function () { store('punct', '1'); pcLoad(); renderChecks(); });
-  $('#punctDel').addEventListener('click', function () {
-    var b = this;
-    if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = '再按一次確定刪除'; setTimeout(function () { b.classList.remove('sure'); b.textContent = '刪除模型'; }, 3000); return; }
-    b.classList.remove('sure'); b.textContent = '刪除模型'; pcDelete();
-  });
-  if (!IS_IOS) pcCheckCached().then(function (hit) { if (hit && pcOn()) pcLoad(); renderPunct(); renderChecks(); });
+  $('#punctDl').addEventListener('click', function () { pcLoad(); renderChecks(); });
+  if (!IS_IOS) { pc.state = 'checking'; pcCheckCached().then(function (hit) { if (pc.state === 'checking') pc.state = 'off'; if (hit) pcLoad(); renderPunct(); renderChecks(); }); }
   renderPunct();
 
   /* ---------- 啟動 ---------- */
