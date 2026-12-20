@@ -705,6 +705,8 @@
     pc.state = 'loading'; pc.pct = 0; pc.err = ''; renderPunct();
     (self.__mtPcLib ? Promise.resolve(self.__mtPcLib) : import(PC_LIB)).then(function (m) {   // __mtPcLib：測試用
       m.env.allowLocalModels = false;
+      // v84：模型改在背景執行緒跑，不卡住網頁（以前在主執行緒，慢的電腦上會擋住 Chrome 送來的字和畫面）
+      try { m.env.backends.onnx.wasm.proxy = true; } catch (e) {}
       return m.pipeline('token-classification', PC_MODEL, { dtype: 'q8', device: 'wasm', progress_callback: function (p) {
         if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); renderChecks(); renderPcTip(); } }
       } });
@@ -728,7 +730,8 @@
     var lower = text.toLowerCase(); if (lower.length !== text.length) lower = text;
     var t0 = performance.now();
     return pc.tagger(lower, { ignore_labels: [] }).then(function (toks) {
-      pc.ms.push(performance.now() - t0); if (pc.ms.length > 30) pc.ms.shift();
+      var dt = performance.now() - t0; pc.ms.push(dt); if (pc.ms.length > 30) pc.ms.shift();
+      if (dt > 700) asrLog('補標點花了 ' + Math.round(dt) + ' ms（' + text.length + ' 字）');
       var pos = 0, ins = [], cas = [], wStart = 0;
       toks.forEach(function (t) {
         var raw = t.word || '', w = raw.replace(/^[▁Ġ\s]+/, '').trim();
@@ -1058,9 +1061,12 @@
   // v83：Jason 12/20 錄影，中文定稿一句後 Chrome 常常約 10 秒不再送字。定稿後 2 秒沒新結果就馬上重開
   //（安靜時重開也沒關係），講到一半沒新結果 4 秒才重開。以前 6 秒＋等 1 秒太慢。
   setInterval(function () {
+    var now = Date.now(), gap = now - (st.tickAt || now); st.tickAt = now;
+    if (st.running && gap > 1500) asrLog('網頁被卡住 ' + gap + ' ms');   // v84：看是不是電腦忙到網頁停住
     var r = st.rec;
-    if (!st.running || !r || cl.on || sx.on || r._ended || !r._gotResult) return;
-    var wait = r._afterFinal ? 2000 : 4000;
+    if (!st.running || !r || cl.on || sx.on || r._ended) return;
+    // v84：重開後的新辨識一直沒出字也要重開（Jason 12/20 文字檔：第二句後就完全停了，沒有接回來）
+    var wait = !r._gotResult ? 8000 : r._afterFinal ? 2000 : 4000;
     if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < wait) return;
     st.lastResult = Date.now(); asrLog('#' + r._id + ' ' + (wait / 1000) + ' 秒沒有新結果，重開');
     st.rec = null;
