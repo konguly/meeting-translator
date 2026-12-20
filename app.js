@@ -877,6 +877,7 @@
     var lang = c.lang, baseLen = (c.base || '').trim() ? c.base.trim().length + (lang === 'en' ? 1 : 0) : 0;
     if (upto <= baseLen) return;
     var doneLive = all.slice(baseLen, upto).trim();
+    if (lang === 'zh') asrLog('Chrome 原文（講到一半先切）：' + doneLive.slice(0, 80));   // v96：本機很少給定稿，原文多半從這裡出去
     st.icut = st.icut ? joinTx(lang, st.icut, doneLive) : doneLive;
     var rest = all.slice(upto).trim(), from = 0;
     if (!cuts.length || cuts[cuts.length - 1] !== upto) cuts = cuts.concat([upto]);
@@ -1036,7 +1037,7 @@
     updCur();
     if (!cl.on && !sx.on && !sx.closing && st.cur === c) liveCheck(c);
   }
-  function flushInterim() { if (sx.on || sx.closing) return; if (st.cur && st.cur.live) addPiece(st.cur.live, st.cur.lang); }
+  function flushInterim() { if (sx.on || sx.closing) return; if (st.cur && st.cur.live) { if (st.cur.lang === 'zh') asrLog('Chrome 原文（結束時還沒定稿）：' + st.cur.live.slice(0, 80)); addPiece(st.cur.live, st.cur.lang); } }
   function finalizeCur() {
     var c = st.cur; st.cur = null;
     if (!c) return;
