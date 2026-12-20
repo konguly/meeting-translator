@@ -842,6 +842,9 @@
   }
   function liveCheck(c) {
     if (!c || !(c.live || '').trim() || !/^(ja|en|zh)$/.test(c.lang) || IS_IOS) return;
+    // v85：只有本機辨識需要（它常常一直不給定稿）。Google 雲端辨識自己會分段定稿，
+    // 這裡再先切一次反而跟 Chrome 後來的定稿對不上，字會重複或不見（Jason 12/20：日英用本機沒問題，只有用雲端的中文有問題）
+    if (!st.rec || !st.rec._local) return;
     var all = joinTx(c.lang, c.base, c.live).trim();
     var size = c.lang === 'en' ? words(all) : all.replace(/\s/g, '').length;
     // v81：模擬（真的模型＋英日中逐字稿）調出來的：英文每多 2 個字、中文每 6 字、日文每 10 字就找一次句號
@@ -1054,7 +1057,7 @@
     if (!c || cl.pendingN || sx.closing) return;
     if (!st.running) { flushInterim(); finalizeCur(); return; }
     // v80：Chrome 有時講到一半就不再送字（Jason 12/20 中文幾秒就停）：暫時字 2.5 秒都沒變，先把它定稿
-    if (c.live && !cl.on && !sx.on && st.rec && Date.now() - (st.lastAct || 0) >= 2500 && !(pc && pc.busy)) {
+    if (c.live && !cl.on && !sx.on && st.rec && st.rec._local && Date.now() - (st.lastAct || 0) >= 2500 && !(pc && pc.busy)) {
       var all = joinTx(c.lang, c.base, c.live).trim();
       if (all) { asrLog('暫時字 2.5 秒沒變，先定稿：' + all.slice(-12)); commitLive(c, all, all.length, null, [], false); return; }
     }
@@ -1940,7 +1943,8 @@
     if (!LANGS[lang]) return;
     var changed = lang !== st.src;
     st.src = lang; store('src', lang);
-    document.body.classList.toggle('zhonly', lang === 'zh');
+    // v86：Jason 12/20「先把中文改回聽打和翻譯」：中文暫時跟日文、英文一樣上下兩欄（上原文、下中文）。之後找到問題再改回只留下方
+    document.body.classList.toggle('zhonly', false);
     var em = zhPane.querySelector('.empty'); if (em) showEmpty();
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
     if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
