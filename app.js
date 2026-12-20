@@ -522,6 +522,8 @@
     else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); }
     else { zh.textContent = '…'; cls += ' wait'; }
     if (!s.final) cls += ' live';
+    // v62：中文模式只留下方的中文逐字稿，每句前面標說話者（Soniox 分的，名字在會後摘要裡改）
+    if (s.sp && s.lang === 'zh' && st.src === 'zh') zh.setAttribute('data-sp', spName(s.sp)); else zh.removeAttribute('data-sp');
     // v45：還沒定稿翻好之前，中文這一行只長不縮，上面的字才不會上下跳；翻好才放開
     zh.className = cls;
     if (s.done || s.err) zh.style.minHeight = '';
@@ -533,7 +535,7 @@
   function showEmpty() {
     setTimeout(pipDirty, 0);
     srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡</div>';
-    zhPane.innerHTML = '<div class="pad"></div><div class="empty">中文翻譯會出現在這裡</div>';
+    zhPane.innerHTML = '<div class="pad"></div><div class="empty">' + (st.src === 'zh' ? '按 <span class="nw">🎤 開始</span><br>繁體中文逐字稿會出現在這裡' : '中文翻譯會出現在這裡') + '</div>';
   }
 
   /* ---------- 斷句：看句尾才定稿 ----------
@@ -1563,6 +1565,8 @@
     if (!LANGS[lang]) return;
     var changed = lang !== st.src;
     st.src = lang; store('src', lang);
+    document.body.classList.toggle('zhonly', lang === 'zh');
+    var em = zhPane.querySelector('.empty'); if (em) showEmpty();
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
     if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
     if (HAS_TR && fromUser && engine() === 'chrome' && lang === 'mix') { getTranslator('ja'); getTranslator('en'); }
@@ -1881,7 +1885,11 @@
       }).join('');
     box.hidden = false;
     Array.prototype.forEach.call(box.querySelectorAll('input'), function (inp) {
-      inp.addEventListener('input', function () { var m = spNames(); m[inp.getAttribute('data-sp')] = inp.value; store('spk', JSON.stringify(m)); });
+      inp.addEventListener('input', function () {
+        var m = spNames(); m[inp.getAttribute('data-sp')] = inp.value; store('spk', JSON.stringify(m));
+        st.segs.forEach(function (x) { if (x.sp && x.zhEl && x.zhEl.hasAttribute('data-sp')) x.zhEl.setAttribute('data-sp', spName(x.sp)); });   // 中文逐字稿上的名字跟著改
+        pipDirty();
+      });
     });
   }
   function sumSource() {
@@ -1922,7 +1930,7 @@
   }
   function runSummary() {
     if (sum.busy) { sumShow($('#sumNote').textContent); return; }
-    if (!claudeKey()) { $('#sumBox').hidden = true; st.sumKey = true; renderEngine(); askKey('要在這裡直接產生會後摘要，請先貼上你自己的 Claude API 金鑰；沒有金鑰也可以用摘要視窗的「複製給 Claude」'); return; }
+    if (!claudeKey()) { $('#sumBox').hidden = true; st.sumKey = true; renderEngine(); askKey('會後摘要用 Claude 產生，請先貼上你自己的 Claude API 金鑰'); return; }
     var src = sumSource();
     if (!src.count) { toast('還沒有內容'); return; }
     sum.busy = true; sum.text = '';
@@ -1957,22 +1965,7 @@
   }
   $('#sumBtn').addEventListener('click', function () {
     if (sum.text && !sum.busy && $('#sumBox').hidden) sumShow('上一次的摘要。要包含新的內容，請按「重新產生」。');
-    else if (!claudeKey() && !sum.busy) {   // v59：沒有金鑰也能打開，用「複製給 Claude」
-      if (!sumSource().count) { toast('還沒有內容'); return; }
-      sumShow('這台裝置還沒存 Claude 金鑰。可以按「複製給 Claude」自己貼到 Claude；或到「' + SET + '」填金鑰，再按「用 Claude 產生」。');
-    }
     else runSummary();
-  });
-  // v59：把摘要的規則和最近的原文、譯文一起複製，貼到 Claude 對話就能得到同樣的紀要（不用金鑰）
-  function sumForClaude() {
-    var src = sumSource(); if (!src.count) return '';
-    return sumPrompt() + '\n\n以下是逐字稿' + (src.count < src.total ? '（最近的 ' + src.count + ' 句，共 ' + src.total + ' 句）' : '（共 ' + src.count + ' 句）') +
-      '：\n<逐字稿>\n' + src.text + '\n</逐字稿>\n\n請照上面的規則整理成會議紀要。';
-  }
-  $('#sumForClaude').addEventListener('click', function () {
-    var txt = sumForClaude(); if (!txt) { toast('還沒有內容'); return; }
-    navigator.clipboard.writeText(txt).then(function () { toast('已複製，貼到 Claude 的對話送出就好'); })
-      .catch(function () { toast('複製失敗，請再按一次'); });
   });
   $('#sumAgain').addEventListener('click', runSummary);
   $('#sumClose').addEventListener('click', function () { $('#sumBox').hidden = true; });
@@ -2003,7 +1996,9 @@
     var segs = st.segs.filter(function (s) { return s.src || s.zh; }).slice(-8), html = '';
     segs.forEach(function (s) {
       var src = s.final ? punctSrc(s) : (s.src || ''), zh = s.err ? '' : (s.zh || '');
-      html += '<div class="ln' + (s.final ? '' : ' live') + '"><div class="src">' + esc(src) + '</div>' +
+      if (s.lang === 'zh') src = '';   // 中文句不用雙語
+      if (s.sp && st.src === 'zh') zh = spName(s.sp) + '：' + zh;
+      html += '<div class="ln' + (s.final ? '' : ' live') + '">' + (src ? '<div class="src">' + esc(src) + '</div>' : '') +
         (zh ? '<div class="zh' + (s.final && s.done ? '' : ' wait') + '">' + esc(zh) + '</div>' : '') + '</div>';
     });
     box.innerHTML = html || '<div class="empty">按 🎤 開始後，字幕會出現在這裡</div>';
