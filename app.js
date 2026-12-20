@@ -1133,6 +1133,8 @@
     }).catch(function () { st.asrLocal[lang] = 'none'; });
   }
   function asrMem() { try { return JSON.parse(load('asrInst', '{}')) || {}; } catch (e) { return {}; } }
+  // v87：清掉 v79–v86 記住的「本機辨識不能用」，改回已安裝，重新打開網頁就再試本機辨識
+  (function () { if (load('asrFix87', '')) return; var m = asrMem(), ch = false; Object.keys(m).forEach(function (k) { if (m[k] === 0) { m[k] = 1; ch = true; } }); if (ch) store('asrInst', JSON.stringify(m)); store('asrFix87', '1'); })();
   function asrMemSet(lang, v) { var m = asrMem(); if (v === null) delete m[lang]; else m[lang] = v; store('asrInst', JSON.stringify(m)); }
 
   // 本機辨識在這頁不能用：這個語言改用 Google 雲端辨識，直到重新整理
@@ -1143,7 +1145,8 @@
     alog.push(t + ' ' + m); if (alog.length > 60) alog.shift();
     var el = $('#asrLog'); if (el) el.textContent = alog.slice().reverse().join('\n');
   }
-  function localFail(lang) { asrLog('本機辨識不能用，改用 Google 雲端（' + lang + '）'); asrMemSet(lang, 0); st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
+  function localFail(lang) { asrLog('本機辨識不能用，改用 Google 雲端（' + lang + '）');   // v87：只在這次打開網頁有效，不再記住（v79 把 Jason 的中文誤判成不能用）
+    st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
   // v84：重開辨識：先 abort 舊的，等它真的結束（最多 0.8 秒）再開新的。
   // 舊的還沒結束就開新的，Chrome 有時新的收不到音，連續幾次後整個停掉（Jason 12/20：只出兩句就回到「開始」）
   function swapRec(r, why) {
@@ -1171,10 +1174,15 @@
 
     r.onresult = function (e) {
       if (st.rec !== r) return;
-      var interim = '';
-      for (var i = e.resultIndex; i < e.results.length; i++) {
+      // v87：暫時字要把「所有」還沒定稿的結果接起來，不能只看 resultIndex 後面的。
+      // Chrome 雲端中文常有兩段暫時結果，只改第二段時 resultIndex 指在第二段，以前第一段就不見了；
+      // 之後重開時第一段沒定稿，整段字就丟掉（Jason 12/20 錄影：下面那行一直被整段換掉）
+      var interim = ''; r._fin = r._fin || {};
+      for (var i = 0; i < e.results.length; i++) {
         var res = e.results[i], tr = lang === 'en' ? res[0].transcript : normCJK(res[0].transcript);
         if (res.isFinal) {
+          if (r._fin[i]) continue;   // 這一段已經定稿處理過
+          r._fin[i] = 1;
           if (st.icut) { tr = cutPrefix(st.icut, tr); st.icut = ''; }   // v69：前面已經先定稿的字拿掉
           if (tr) addPiece(tr); else if (st.cur) { st.cur.live = ''; updCur(); }
         }
