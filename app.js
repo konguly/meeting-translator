@@ -856,9 +856,29 @@
     // v81：模擬（真的模型＋英日中逐字稿）調出來的：英文每多 2 個字、中文每 6 字、日文每 10 字就找一次句號
     if (pcActive() && !pc.busy && size - (c.lcSize || 0) >= ({ en: 2, zh: 6, ja: 10 })[c.lang]) { c.lcSize = size; pcLive(c, all); return; }
     // 上限：模型沒開、或一直沒找到句號（模型開著時多給一點空間）
-    var cap = c.lang === 'en' ? 65 : c.lang === 'zh' ? 80 : 150;
+    var cap = c.lang === 'en' ? 65 : c.lang === 'zh' ? 60 : 150;   // v98：中文 80 → 60 字（約 13 秒）
     if (pcActive()) cap = Math.round(cap * 1.3);
-    if (size >= cap && !pc.busy) commitLive(c, all, all.length, null, [], true);
+    if (size >= cap && !pc.busy) { if (pcActive()) pcCap(c, all); else commitLive(c, all, all.length, null, [], true); }
+  }
+  // v98：到字數上限時，模型開著也要補標點再切（Jason 12/20：中文本機一行 18 秒、一百多字都沒標點）。
+  // 有句號就切在最後一個句號；沒有就切在最後一個逗號；都沒有才整段切，但仍補上模型找到的標點
+  function pcCap(c, all) {
+    pc.busy = true;
+    pcPunct(all).then(function (res) {
+      pc.busy = false;
+      if (st.cur !== c) return;
+      var lang = c.lang, now = joinTx(lang, c.base, c.live).trim();
+      if (now.slice(0, all.length) !== all) now = all;
+      var len = function (t) { return lang === 'en' ? words(t) : t.replace(/\s/g, '').length; };
+      var ok = function (m) { return m.pos < all.length && len(all.slice(0, m.pos)) >= 4 && len(all.slice(m.pos)) >= 3; };
+      var ends = res.ins.filter(function (m) { return pcIsEnd(m) && ok(m); });
+      var commas = res.ins.filter(function (m) { return m.mark === ',' && ok(m) && len(all.slice(0, m.pos)) >= 8; });
+      var pick = ends.length ? ends[ends.length - 1] : commas.length ? commas[commas.length - 1] : null;
+      asrLog('到字數上限（' + len(all) + '），' + (ends.length ? '切在句號' : commas.length ? '沒有句號，切在逗號' : '沒有標點，整段先出'));
+      if (!pick) { commitLive(c, now, all.length, res, [], true); return; }
+      var cuts = ends.filter(function (m) { return m.pos < pick.pos; }).map(function (m) { return m.pos; });
+      commitLive(c, now, pick.pos, res, cuts, !ends.length);
+    }, function () { pc.busy = false; commitLive(c, all, all.length, null, [], true); });
   }
   function pcLive(c, all) {
     pc.busy = true;
