@@ -1074,6 +1074,9 @@
     if (st.running && gap > 1500) { asrLog('網頁被卡住 ' + gap + ' ms'); st.lastResult = now; return; }   // v84：網頁剛被卡住，Chrome 的字可能還在排隊，這次不算沒結果
     var r = st.rec;
     if (!st.running || !r || cl.on || sx.on || r._ended) return;
+    // v88：Google 雲端辨識不主動重開。Jason 12/20 聽打紀錄：雲端常要好幾秒才回字，重開反而把正在辨識的話丟掉；
+    // 雲端真的停了 Chrome 會自己結束（onend），那時再接上。只有本機辨識會一聲不響卡住，才需要這個看門狗。
+    if (!r._local) return;
     // v84：重開後的新辨識一直沒出字也要重開（Jason 12/20 文字檔：第二句後就完全停了，沒有接回來）
     // v84：v83 的 2 秒太急，Chrome 雲端常要 1～3 秒才回字，重開反而把正在講的話丟掉（Jason：字用跳的）
     var wait = !r._gotResult ? 8000 : r._afterFinal ? 5000 : 6000;
@@ -1119,11 +1122,12 @@
           st.asrInstalling[lang] = true;
           Promise.resolve(SR.install({ langs: [LANGS[lang].rec], processLocally: true })).then(function (ok) {
             st.asrInstalling[lang] = false;
+            asrLog('本機辨識重新接上' + lang + '：' + (ok ? '成功，下一段開始用本機' : '不行，要按「下載本機語音辨識」'));
             if (st.asrLocal[lang] === 'failed') return;
             st.asrLocal[lang] = ok ? 'available' : 'downloadable';
             if (!ok) asrMemSet(lang, null);
             renderChecks();
-          }, function () { st.asrInstalling[lang] = false; });
+          }, function (e) { st.asrInstalling[lang] = false; asrLog('本機辨識重新接上' + lang + '失敗：' + (e && e.message || e)); });
         }
         st.asrLocal[lang] = 'downloadable';
         return;
@@ -1241,6 +1245,7 @@
       if (r._speechT) return;
       r._speechT = setTimeout(function () {
         if (st.rec !== r || !st.running || r._gotResult || r._ended) return;
+        if (!r._local) { asrLog('#' + r._id + ' 聽到聲音 8 秒還沒出字（雲端，繼續等）'); return; }   // v88：雲端不重開
         asrLog('#' + r._id + ' 聽到聲音 8 秒沒出字，重開');
         if (r._local) { localFail(lang); toast(LANGS[lang].label + '的本機辨識沒有出字，改用 Google 雲端辨識'); }
         else if ((st.mute = (st.mute || 0) + 1) >= 2) toast('聽得到聲音，但 Chrome 的' + LANGS[lang].label + '語音辨識沒有出字。可以把聲音開大一點，或改用 Soniox 串流辨識。');
