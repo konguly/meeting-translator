@@ -1043,10 +1043,25 @@
     var c = st.cur;
     if (!c || cl.pendingN || sx.closing) return;
     if (!st.running) { flushInterim(); finalizeCur(); return; }
+    // v80：Chrome 有時講到一半就不再送字（Jason 12/20 中文幾秒就停）：暫時字 2.5 秒都沒變，先把它定稿
+    if (c.live && !cl.on && !sx.on && st.rec && Date.now() - (st.lastAct || 0) >= 2500 && !(pc && pc.busy)) {
+      var all = joinTx(c.lang, c.base, c.live).trim();
+      if (all) { commitLive(c, all, all.length, null, [], false); return; }
+    }
     if (!c.base || c.live) return;
     if (cl.on && cl.speechMs >= 250) return;   // 雲端：還在講
     if (Date.now() - (st.lastAct || 0) >= holdMs(c)) finalizeCur();
   }, 200);
+
+  // v80：Chrome 內建聽打 6 秒都沒有新結果（可能卡住了）：重開一次辨識，前面的字已經定稿，不會不見
+  setInterval(function () {
+    var r = st.rec;
+    if (!st.running || !r || cl.on || sx.on || r._ended || !r._gotResult) return;
+    if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < 6000) return;
+    st.lastResult = Date.now();
+    try { r.abort(); } catch (e) {}
+    setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
+  }, 1000);
 
   /* ---------- 存檔（重新整理也不會不見） ---------- */
   var saveTimer = null;
@@ -1129,7 +1144,7 @@
       if (st.icut) interim = cutPrefix(st.icut, interim);
       setInterim(interim);
       st.quickEnds = 0; st.retries = 0; st.hangs = 0; st.mute = 0;
-      r._gotResult = true;
+      r._gotResult = true; st.lastResult = Date.now();
     };
     r.onerror = function (e) {
       if (st.rec !== r) return;
