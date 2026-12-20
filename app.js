@@ -1054,15 +1054,19 @@
     if (Date.now() - (st.lastAct || 0) >= holdMs(c)) finalizeCur();
   }, 200);
 
-  // v80：Chrome 內建聽打 6 秒都沒有新結果（可能卡住了）：重開一次辨識，前面的字已經定稿，不會不見
+  // v80/v83：Chrome 內建聽打沒有新結果（可能卡住了）就重開，前面的字已經定稿，不會不見。
+  // v83：Jason 12/20 錄影，中文定稿一句後 Chrome 常常約 10 秒不再送字。定稿後 2 秒沒新結果就馬上重開
+  //（安靜時重開也沒關係），講到一半沒新結果 4 秒才重開。以前 6 秒＋等 1 秒太慢。
   setInterval(function () {
     var r = st.rec;
     if (!st.running || !r || cl.on || sx.on || r._ended || !r._gotResult) return;
-    if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < 6000) return;
-    st.lastResult = Date.now(); asrLog('#' + r._id + ' 6 秒沒有新結果，重開');
+    var wait = r._afterFinal ? 2000 : 4000;
+    if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < wait) return;
+    st.lastResult = Date.now(); asrLog('#' + r._id + ' ' + (wait / 1000) + ' 秒沒有新結果，重開');
+    st.rec = null;
     try { r.abort(); } catch (e) {}
-    setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
-  }, 1000);
+    startRec();
+  }, 250);
 
   /* ---------- 存檔（重新整理也不會不見） ---------- */
   var saveTimer = null;
@@ -1153,6 +1157,7 @@
       }
       if (st.icut) interim = cutPrefix(st.icut, interim);
       setInterim(interim);
+      r._afterFinal = !interim;   // v83：這次結果以定稿收尾、沒有暫時字
       st.quickEnds = 0; st.retries = 0; st.hangs = 0; st.mute = 0;
       if (!r._gotResult) asrLog('#' + r._id + ' 第一次出字'); r._n++;
       r._gotResult = true; st.lastResult = Date.now();
