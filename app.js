@@ -1197,6 +1197,7 @@
         if (res.isFinal) {
           if (r._fin[i]) continue;   // 這一段已經定稿處理過
           r._fin[i] = 1;
+          if (lang === 'zh') asrLog('#' + r._id + ' Chrome 原文：' + res[0].transcript.slice(0, 80));   // v95：看錯字是 Chrome 給的，還是網頁改的
           if (st.icut) { tr = cutPrefix(st.icut, tr); st.icut = ''; }   // v69：前面已經先定稿的字拿掉
           if (tr) addPiece(tr); else if (st.cur) { st.cur.live = ''; updCur(); }
         }
