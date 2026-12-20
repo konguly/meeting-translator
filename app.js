@@ -1079,7 +1079,8 @@
     if (!r._local) return;
     // v84：重開後的新辨識一直沒出字也要重開（Jason 12/20 文字檔：第二句後就完全停了，沒有接回來）
     // v84：v83 的 2 秒太急，Chrome 雲端常要 1～3 秒才回字，重開反而把正在講的話丟掉（Jason：字用跳的）
-    var wait = !r._gotResult ? 8000 : r._afterFinal ? 5000 : 6000;
+    // v94：本機模型剛啟動要一段時間才回字（Jason 12/20：cmn-Hant-TW 前三輪都在 8 秒被重開，28 秒的話全丟），出字前等 20 秒
+    var wait = !r._gotResult ? 20000 : r._afterFinal ? 5000 : 6000;
     if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < wait) return;
     st.lastResult = Date.now(); swapRec(r, (wait / 1000) + ' 秒沒有新結果，重開');
   }, 250);
@@ -1261,12 +1262,12 @@
       if (r._speechT) return;
       r._speechT = setTimeout(function () {
         if (st.rec !== r || !st.running || r._gotResult || r._ended) return;
-        if (!r._local) { asrLog('#' + r._id + ' 聽到聲音 8 秒還沒出字（雲端，繼續等）'); return; }   // v88：雲端不重開
-        asrLog('#' + r._id + ' 聽到聲音 8 秒沒出字，重開');
+        if (!r._local) { asrLog('#' + r._id + ' 聽到聲音 20 秒還沒出字（雲端，繼續等）'); return; }   // v88：雲端不重開
+        asrLog('#' + r._id + ' 聽到聲音 20 秒沒出字，重開');
         if (r._local) { localFail(lang); toast(LANGS[lang].label + '的本機辨識沒有出字，改用 Google 雲端辨識'); }
         else if ((st.mute = (st.mute || 0) + 1) >= 2) toast('聽得到聲音，但 Chrome 的' + LANGS[lang].label + '語音辨識沒有出字。可以把聲音開大一點，或改用 Soniox 串流辨識。');
         swapRec(r);
-      }, 8000);
+      }, 20000);   // v94：8 秒太急
     };
     st.rec = r;
     st.lastStart = Date.now();
