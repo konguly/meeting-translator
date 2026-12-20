@@ -857,7 +857,13 @@
     });
     if (rest) { var r = curSeg(lang); r.base = ''; r.live = rest; updCur(); }
   }
+  // v72：還沒下載補標點小模型的人，打開網頁時給一個可以關掉的提示（下載過就不再出現）
+  function renderPcTip() {
+    var t = $('#pcTip'); if (!t || typeof pc === 'undefined' || !pc) return;
+    t.hidden = IS_IOS || !SR || asrMode() !== 'browser' || pc.cached || pc.state !== 'off' || load('pcTipOff', '0') === '1';
+  }
   function renderPunct() {
+    renderPcTip();
     var dl = $('#punctDl'), m = $('#punctMsg'); if (!dl) return;
     var msg = '';
     if (pc.state === 'loading') msg = pc.cached ? '補標點小模型載入中…' : '補標點小模型下載中 ' + pc.pct + '%（約 ' + PC_MB + ' MB，只要下載一次）';
@@ -1733,6 +1739,7 @@
     return ['mid', 'Chrome 內建，透過 Google 雲端辨識（需要網路）'];
   }
   function renderChecks() {
+    renderPcTip();
     var html = '';
     var NOW = '（現在用這個）';
     function sub(cls, text) { return li(cls + ' sub', text); }
@@ -2287,6 +2294,8 @@
 
   // v67：補標點小模型的開關（下載前要按「下載模型」才會下載）
   $('#punctDl').addEventListener('click', function () { pcLoad(); renderChecks(); });
+  $('#pcTipDl').addEventListener('click', function () { pcLoad(); renderChecks(); toast('補標點小模型下載中，進度在「' + SET + '」裡'); });
+  $('#pcTipOff').addEventListener('click', function () { store('pcTipOff', '1'); renderPcTip(); toast('之後想用，可以在「' + SET + '」按「下載補標點小模型」'); });
   if (!IS_IOS) { pc.state = 'checking'; pcCheckCached().then(function (hit) { if (pc.state === 'checking') pc.state = 'off'; if (hit) pcLoad(); renderPunct(); renderChecks(); }); }
   renderPunct();
 

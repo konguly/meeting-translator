@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=71">
+<link rel="stylesheet" href="app.css?v=72">
 </head>
 <body>
 <header id="top">
@@ -28,6 +28,7 @@
 </header>
 
 <div id="banner" class="banner" hidden></div>
+<div id="pcTip" class="banner pcTip" hidden><span>建議下載「補標點小模型」（約 268 MB，只要下載一次），Chrome 內建聽打的斷句會更準。</span> <button type="button" id="pcTipDl" class="primary">下載</button> <button type="button" id="pcTipOff">不用了</button></div>
 
 <main id="log" class="split">
   <section id="srcPane" class="pane srcPane" aria-label="原文"><div class="pad"></div></section>
@@ -139,6 +140,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=71"></script>
+<script src="app.js?v=72"></script>
 </body>
 </html>
