@@ -793,6 +793,75 @@
     updCur();
     pcCheck(st.cur);
   }
+  /* ---------- v69：Chrome 的暫時字一直不定稿時，也要切句 ----------
+     Chrome（尤其本機辨識）一口氣講下去時，暫時字可以累積好幾百字都不給 isFinal（Jason 12/20 截圖）。
+     暫時字每多 20 字（英文 8 個字），就用補標點小模型找句號，把前面講完的句子先定稿；沒開模型或一直找不到句號，
+     到字數上限就整段先定稿。已經定稿的字記在 st.icut，之後 Chrome 再送同一段時從前面拿掉。 */
+  // Chrome 日文、中文的本機辨識會在每個字中間加空格（「報 を 見 て」），拿掉；英文和數字之間的空格留著
+  function normCJK(t) {
+    return (t || '').replace(/(\S)\s+(?=(\S))/g, function (m, a, b) { return /[\x00-\x7f]/.test(a) && /[\x00-\x7f]/.test(b) ? a + ' ' : a; });
+  }
+  function nrm(t) { return (t || '').toLowerCase().replace(/[\s.,?!、。，？！:：;；'"「」]/g, ''); }
+  // text 裡含有已經定稿的 done（可能前面多一點、大小寫或標點不同），回傳 done 後面的字
+  function cutPrefix(done, text) {
+    var dn = nrm(done); if (!dn) return text;
+    var tn = '', map = [];
+    for (var i = 0; i < text.length; i++) { var ch = nrm(text.charAt(i)); if (ch) { tn += ch; map.push(i); } }
+    var p = tn.slice(0, dn.length + 40).indexOf(dn);
+    if (p < 0) {   // 前面的字被 Chrome 改過：看前面有多少字一樣
+      var k = 0; while (k < dn.length && k < tn.length && dn.charAt(k) === tn.charAt(k)) k++;
+      if (k < dn.length * 0.8) return text;
+      p = 0; dn = dn.slice(0, k);
+    }
+    var endN = p + dn.length; if (endN >= map.length) return '';
+    return text.slice(map[endN]).trim();
+  }
+  function liveCheck(c) {
+    if (!c || !(c.live || '').trim() || !/^(ja|en|zh)$/.test(c.lang) || IS_IOS) return;
+    var all = joinTx(c.lang, c.base, c.live).trim();
+    var size = c.lang === 'en' ? words(all) : all.replace(/\s/g, '').length;
+    if (pcActive() && !pc.busy && size - (c.lcSize || 0) >= (c.lang === 'en' ? 8 : 20)) { c.lcSize = size; pcLive(c, all); return; }
+    // 上限：模型沒開、或一直沒找到句號（模型開著時多給一點空間）
+    var cap = c.lang === 'en' ? 65 : c.lang === 'zh' ? 80 : 150;
+    if (pcActive()) cap = Math.round(cap * 1.3);
+    if (size >= cap && !pc.busy) commitLive(c, all, all.length, null, [], true);
+  }
+  function pcLive(c, all) {
+    pc.busy = true;
+    pcPunct(all).then(function (res) {
+      pc.busy = false;
+      if (st.cur !== c) return;
+      var lang = c.lang, cuts = [], last = 0;
+      res.ins.filter(pcIsEnd).forEach(function (m) {
+        if (m.pos >= all.length) return;
+        var before = all.slice(last, m.pos).trim(), rest = all.slice(m.pos).trim();
+        var ok = lang === 'en' ? words(before) >= 3 && words(rest) >= 3 && !EN_DANGLE.test(before) : before.replace(/\s/g, '').length >= 4 && rest.replace(/\s/g, '').length >= 6;
+        if (ok) { cuts.push(m.pos); last = m.pos; }
+      });
+      if (!cuts.length) return;
+      var upto = cuts[cuts.length - 1], now = joinTx(lang, c.base, c.live).trim();
+      if (now.slice(0, upto) !== all.slice(0, upto)) return;   // 前面的字被 Chrome 改了，下次再試
+      commitLive(c, now, upto, res, cuts, false);
+    }, function () { pc.busy = false; });
+  }
+  // 把 all[0, upto) 定稿（cuts：句子的切點）；剩下的字留在新的一句
+  function commitLive(c, all, upto, res, cuts, long) {
+    var lang = c.lang, baseLen = (c.base || '').trim() ? c.base.trim().length + (lang === 'en' ? 1 : 0) : 0;
+    if (upto <= baseLen) return;
+    var doneLive = all.slice(baseLen, upto).trim();
+    st.icut = st.icut ? joinTx(lang, st.icut, doneLive) : doneLive;
+    var rest = all.slice(upto).trim(), from = 0;
+    if (!cuts.length || cuts[cuts.length - 1] !== upto) cuts = cuts.concat([upto]);
+    c.base = ''; c.live = '';
+    cuts.forEach(function (p, i) {
+      var cur = curSeg(lang);
+      cur.base = res ? pcText(all, res, lang, from, p) : all.slice(from, p).trim(); cur.live = ''; cur.pcOut = null;
+      if (res) cur.pcd = true;
+      if (long && i === cuts.length - 1) cur.long = true;
+      updCur(); finalizeCur(); from = p;
+    });
+    if (rest) { var r = curSeg(lang); r.base = ''; r.live = rest; updCur(); }
+  }
   function renderPunct() {
     var box = $('#punctBox'); if (!box) return;
     var on = pcOn(), msg = '';
@@ -922,6 +991,7 @@
     c.live = text;
     if (text) touch();
     updCur();
+    if (!cl.on && !sx.on && !sx.closing && st.cur === c) liveCheck(c);
   }
   function flushInterim() { if (sx.on || sx.closing) return; if (st.cur && st.cur.live) addPiece(st.cur.live, st.cur.lang); }
   function finalizeCur() {
@@ -984,7 +1054,7 @@
   function startRec() {
     var lang = st.src;
     var r = new SR();
-    r.lang = LANGS[lang].rec;
+    r.lang = LANGS[lang].rec; st.icut = '';
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
@@ -996,10 +1066,14 @@
       if (st.rec !== r) return;
       var interim = '';
       for (var i = e.resultIndex; i < e.results.length; i++) {
-        var res = e.results[i];
-        if (res.isFinal) addPiece(res[0].transcript);
-        else interim += res[0].transcript;
+        var res = e.results[i], tr = lang === 'en' ? res[0].transcript : normCJK(res[0].transcript);
+        if (res.isFinal) {
+          if (st.icut) { tr = cutPrefix(st.icut, tr); st.icut = ''; }   // v69：前面已經先定稿的字拿掉
+          if (tr) addPiece(tr); else if (st.cur) { st.cur.live = ''; updCur(); }
+        }
+        else interim += tr;
       }
+      if (st.icut) interim = cutPrefix(st.icut, interim);
       setInterim(interim);
       st.quickEnds = 0; st.retries = 0; st.hangs = 0;
       r._gotResult = true;
