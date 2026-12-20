@@ -206,15 +206,21 @@
     var sc = document.createElement('script');
     sc.src = 'vendor/opencc.js?v=1';
     sc.onload = function () {
-      try { cc = { tw: window.OpenCC.Converter({ from: 'cn', to: 'twp' }), cn: window.OpenCC.Converter({ from: 'tw', to: 'cn' }) }; } catch (e) {}
+      try { cc = { tw: window.OpenCC.Converter({ from: 'cn', to: 'twp' }), twc: window.OpenCC.Converter({ from: 'cn', to: 'tw' }), cn: window.OpenCC.Converter({ from: 'tw', to: 'cn' }) }; } catch (e) {}
     };
     document.head.appendChild(sc);
   })();
-  function toTW(t) {
+  // v97：講中文的人說的話（原文是中文）只換字形，不換用詞（Jason 12/20：Soniox 的「发布」被改成「釋出」）。翻譯出來的中文才換成台灣用詞
+  function toTW(t, charOnly) {
     if (!cc || !t) return t;
+    if (charOnly) return toTW1(t, true).replace(/發佈/g, '發布');   // 台灣公文寫「發布」
+    return toTW1(t, false);
+  }
+  function toTW1(t, charOnly) {
+    var tw = charOnly ? cc.twc : cc.tw;
     return t.split(/([。！？；，、：!?;,\n]+)/).map(function (part) {
       if (!part) return part;
-      var conv = cc.tw(part);
+      var conv = tw(part);
       if (cc.cn(part) === part) return conv; // 整句都是簡體
       // 簡繁混在一起：只改有簡體字的那幾個字，本來就是繁體的不動
       if (conv.length !== part.length) return part;
@@ -222,7 +228,7 @@
       while (i < part.length) {
         if (conv[i] === part[i]) { out += part[i]; i++; continue; }
         var j = i, simp = false;
-        while (j < part.length && conv[j] !== part[j]) { var ch = part[j]; if (cc.cn(ch) === ch && cc.tw(ch) !== ch) simp = true; j++; }
+        while (j < part.length && conv[j] !== part[j]) { var ch = part[j]; if (cc.cn(ch) === ch && tw(ch) !== ch) simp = true; j++; }
         out += simp ? conv.slice(i, j) : part.slice(i, j);
         i = j;
       }
@@ -956,7 +962,7 @@
     var c = st.cur; if (!c) return;
     var t = joinTx(c.lang, c.base, c.live);
     if (t !== c.src) { c.src = t; c.dirty = true; }
-    if (c.lang === 'zh') { c.zh = toTW(t); c.dirty = false; }
+    if (c.lang === 'zh') { c.zh = toTW(t, true); c.dirty = false; }
     if (!c.src && !cl.pendingN) { removeSeg(c); st.cur = null; return; }
     renderSeg(c);
   }
@@ -1047,7 +1053,7 @@
     if (c.pcOut && c.pcOut.base === c.base && !(c.live || '').trim() && c.pcOut.text) { text = c.pcOut.text; c.pcd = true; }
     c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on || sx.on || sx.closing;
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
-    if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c)); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
+    if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c), true); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
     renderSeg(c);
     finalsQ.push(c);
     if (sxTr()) sx.tq.push(c);
@@ -1194,7 +1200,7 @@
       var interim = ''; r._fin = r._fin || {};
       for (var i = 0; i < e.results.length; i++) {
         var res = e.results[i], tr = lang === 'en' ? res[0].transcript : normCJK(res[0].transcript);
-        if (lang === 'zh') tr = toTW(tr);   // v89：中文一律轉台灣繁體（本機可能回簡體）
+        if (lang === 'zh') tr = toTW(tr, true);   // v89：中文一律轉台灣繁體（本機可能回簡體）
         if (res.isFinal) {
           if (r._fin[i]) continue;   // 這一段已經定稿處理過
           r._fin[i] = 1;
