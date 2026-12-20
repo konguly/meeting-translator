@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>補標點模型測試</title>
+<style>body{font:15px/1.5 system-ui;margin:16px}pre{white-space:pre-wrap;background:#f4f4f4;padding:8px}</style></head><body>
+<h3>補標點模型測試（開發用）</h3>
+<button id="go">載入並測試</button> <span id="st"></span>
+<pre id="out"></pre>
+<script src="../vendor/ort/ort.wasm.min.js"></script>
+<script src="../punct.js"></script>
+<script>
+var out = document.getElementById('out'), st = document.getElementById('st');
+function log(s) { out.textContent += s + '\n'; }
+var TESTS = (location.hash.slice(1) ? [decodeURIComponent(location.hash.slice(1))] : [
+  'hello everyone thank you for coming today we will talk about the budget for next year does anyone have questions before we start',
+  'so the first thing i want to mention is the delivery date it was supposed to be march but now it looks like april',
+  '本日はお忙しい中お集まりいただきありがとうございます それでは始めます最初の議題は予算です何か質問はありますか',
+  '本日はお忙しい中お集まりいただきありがとうございますそれでは始めます最初の議題は予算です何か質問はありますか',
+  '今天我們先討論明年的預算你們覺得這個價格可以嗎好的那我們下週再確認',
+  '臺灣的確面臨越來越多軍事恫嚇面對這些威脅臺灣人民仍保持冷靜我們將持續盡最大努力強化防衛能力']);
+document.getElementById('go').onclick = function () {
+  var t0 = performance.now();
+  MTPunct.load(function (g, t) { st.textContent = '下載 ' + (g / 1e6).toFixed(0) + ' / ' + (t / 1e6).toFixed(0) + ' MB'; }).then(function (P) {
+    log('載入 ' + ((performance.now() - t0) / 1000).toFixed(1) + ' 秒；inputs ' + JSON.stringify(P.info.inputs) + ' outputs ' + JSON.stringify(P.info.outputs) + '；bos ' + P.tok.bos + ' eos ' + P.tok.eos + ' unk ' + P.tok.unk + ' size ' + P.tok.size);
+    var chain = MTPunct.raw(TESTS[0]).then(function (r) {
+      log('ids ' + r.ids.slice(0, 12).join(',') + ' pieces ' + r.enc.ids.slice(0, 12).map(P.tok.piece).join('|'));
+      Object.keys(r.out).forEach(function (k) { log(k + ' ' + r.out[k].type + ' ' + JSON.stringify(r.out[k].dims) + ' ' + JSON.stringify(r.out[k].data.slice(0, 40))); });
+    });
+    TESTS.forEach(function (t) {
+      chain = chain.then(function () { return MTPunct.punctuate(t); }).then(function (r) {
+        log('\n[' + r.ms.toFixed(0) + ' ms] ' + r.text + '\n  句子結束: ' + JSON.stringify(r.sents.map(function (x) { return x.end; })));
+      });
+    });
+    chain = chain.then(function () { // 速度：同一句跑 10 次
+      var t = TESTS[0], ms = [], c = Promise.resolve();
+      for (var i = 0; i < 10; i++) c = c.then(function () { return MTPunct.punctuate(t).then(function (r) { ms.push(r.ms); }); });
+      return c.then(function () { ms.sort(function (a, b) { return a - b; }); log('\n速度 10 次：中位數 ' + ms[5].toFixed(0) + ' ms，最慢 ' + ms[9].toFixed(0) + ' ms'); });
+    });
+    return chain.then(function () { st.textContent = '完成'; });
+  }).catch(function (e) { st.textContent = '錯誤'; log('錯誤：' + (e && e.stack || e)); });
+};
+</script></body></html>
