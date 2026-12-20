@@ -1047,7 +1047,7 @@
     // v80：Chrome 有時講到一半就不再送字（Jason 12/20 中文幾秒就停）：暫時字 2.5 秒都沒變，先把它定稿
     if (c.live && !cl.on && !sx.on && st.rec && Date.now() - (st.lastAct || 0) >= 2500 && !(pc && pc.busy)) {
       var all = joinTx(c.lang, c.base, c.live).trim();
-      if (all) { commitLive(c, all, all.length, null, [], false); return; }
+      if (all) { asrLog('暫時字 2.5 秒沒變，先定稿：' + all.slice(-12)); commitLive(c, all, all.length, null, [], false); return; }
     }
     if (!c.base || c.live) return;
     if (cl.on && cl.speechMs >= 250) return;   // 雲端：還在講
@@ -1059,7 +1059,7 @@
     var r = st.rec;
     if (!st.running || !r || cl.on || sx.on || r._ended || !r._gotResult) return;
     if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < 6000) return;
-    st.lastResult = Date.now();
+    st.lastResult = Date.now(); asrLog('#' + r._id + ' 6 秒沒有新結果，重開');
     try { r.abort(); } catch (e) {}
     setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
   }, 1000);
@@ -1119,7 +1119,14 @@
   function asrMemSet(lang, v) { var m = asrMem(); if (v === null) delete m[lang]; else m[lang] = v; store('asrInst', JSON.stringify(m)); }
 
   // 本機辨識在這頁不能用：這個語言改用 Google 雲端辨識，直到重新整理
-  function localFail(lang) { asrMemSet(lang, 0); st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
+  // v82：聽打紀錄（除錯用）：最近 60 件事，設定裡看得到
+  var alog = [];
+  function asrLog(m) {
+    var d = new Date(), t = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
+    alog.push(t + ' ' + m); if (alog.length > 60) alog.shift();
+    var el = $('#asrLog'); if (el) el.textContent = alog.slice().reverse().join('\n');
+  }
+  function localFail(lang) { asrLog('本機辨識不能用，改用 Google 雲端（' + lang + '）'); asrMemSet(lang, 0); st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
   function startRec() {
     var lang = st.src;
     var r = new SR();
@@ -1130,6 +1137,8 @@
     var local = st.asrLocal[lang] === 'available';
     if (local && 'processLocally' in r) r.processLocally = true;
     r._local = local;
+    r._id = (st.recN = (st.recN || 0) + 1); r._n = 0;
+    asrLog('#' + r._id + ' 開始 ' + LANGS[lang].rec + (local ? ' 本機' : ' 雲端') + (pcActive() ? '，補標點開' : ''));
 
     r.onresult = function (e) {
       if (st.rec !== r) return;
@@ -1145,9 +1154,11 @@
       if (st.icut) interim = cutPrefix(st.icut, interim);
       setInterim(interim);
       st.quickEnds = 0; st.retries = 0; st.hangs = 0; st.mute = 0;
+      if (!r._gotResult) asrLog('#' + r._id + ' 第一次出字'); r._n++;
       r._gotResult = true; st.lastResult = Date.now();
     };
     r.onerror = function (e) {
+      asrLog('#' + r._id + ' 錯誤 ' + e.error + (st.rec !== r ? '（舊的）' : ''));
       if (st.rec !== r) return;
       var err = e.error;
       if (err === 'no-speech' || err === 'aborted') return;
@@ -1171,6 +1182,7 @@
     };
     r.onend = function () {
       r._ended = true;
+      asrLog('#' + r._id + ' 結束，共 ' + r._n + ' 次結果' + (st.rec !== r ? '（舊的）' : ''));
       if (st.rec !== r) return;
       flushInterim();
       if (!st.running) return;
@@ -1182,13 +1194,15 @@
       setTimeout(function () { if (st.running && st.rec === r) startRec(); }, (st.quickEnds || r._retry) ? 500 : 50);
     };
 
-    r.onaudiostart = function () { r._audio = true; };
+    r.onaudiostart = function () { r._audio = true; asrLog('#' + r._id + ' 開始收音'); };
     // v77：本機辨識聽到聲音卻一直沒出字（Jason 12/20 中文本機辨識一個字都沒有）：8 秒後改用 Google 雲端辨識
     // 雲端辨識也一樣：聽到聲音 8 秒都沒出字，就重開一次，再不行在上方說明
     r.onspeechstart = function () {
+      asrLog('#' + r._id + ' 聽到聲音');
       if (r._speechT) return;
       r._speechT = setTimeout(function () {
         if (st.rec !== r || !st.running || r._gotResult || r._ended) return;
+        asrLog('#' + r._id + ' 聽到聲音 8 秒沒出字，重開');
         if (r._local) { localFail(lang); toast(LANGS[lang].label + '的本機辨識沒有出字，改用 Google 雲端辨識'); }
         else if ((st.mute = (st.mute || 0) + 1) >= 2) toast('聽得到聲音，但 Chrome 的' + LANGS[lang].label + '語音辨識沒有出字。可以把聲音開大一點，或改用 Soniox 串流辨識。');
         r._retry = true; try { r.abort(); } catch (e) {}
@@ -1201,7 +1215,7 @@
     // 看門狗：4 秒還沒開始收音（剛從雲端切回來時，Chrome 可能卡住不動），就重開一次
     setTimeout(function () {
       if (st.rec !== r || !st.running || r._audio || r._gotResult || r._ended) return;
-      st.hangs = (st.hangs || 0) + 1;
+      st.hangs = (st.hangs || 0) + 1; asrLog('#' + r._id + ' 沒開始收音，重開（第 ' + st.hangs + ' 次）');
       if (st.hangs > 4) { stopAll('內建語音辨識沒有開始收音，請按「開始」再試一次。'); return; }
       if (r._local) localFail(lang);   // v79：本機辨識卡住一次就改用 Google 雲端
       setStatus('正在重新接上內建語音辨識…');
@@ -1759,6 +1773,7 @@
     keepAwake();
   }
   function stopAll(msg) {
+    asrLog('停止' + (msg ? '：' + msg : ''));
     st.running = false;
     var r = st.rec; st.rec = null;
     stopSoniox();

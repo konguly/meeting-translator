@@ -143,3 +143,5 @@ body.zhonly .zhPane{flex-grow:1!important}
 .zhPane .ln[data-sp]::before{content:attr(data-sp) "：";color:var(--muted);font-size:.7em;font-weight:400;margin-right:4px}
 .pcTip[hidden]{display:none}
 .pcTip{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.pcTip span{flex:1 1 300px}.pcTip button{padding:6px 14px;border-radius:8px;border:1px solid #d8b97a;background:#fff;cursor:pointer;font:inherit}.pcTip button.primary{background:#2f6f5e;color:#fff;border-color:#2f6f5e}
+#asrLog{white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px;margin:6px 0}
+#asrLogBox summary{cursor:pointer;color:#666;font-size:13px;margin:8px 0}
