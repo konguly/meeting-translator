@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=60">
+<link rel="stylesheet" href="app.css?v=61">
 </head>
 <body>
 <header id="top">
@@ -19,6 +19,8 @@
     <div class="langs" role="group" aria-label="對方說的語言">
       <button type="button" class="lang" data-lang="ja">日文</button>
       <button type="button" class="lang" data-lang="en">英文</button>
+      <button type="button" class="lang" data-lang="zh" title="純中文會議紀錄：只聽打，不翻譯">中文</button>
+      <button type="button" class="lang" data-lang="mix" title="多語混講會議紀錄：自動判斷每句的語言，非中文的翻成中文">混講</button>
     </div>
     <button type="button" id="mic" class="mic">🎤 開始</button>
   </div>
@@ -136,6 +138,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=60"></script>
+<script src="app.js?v=61"></script>
 </body>
 </html>

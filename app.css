@@ -133,3 +133,6 @@ button[hidden]{display:none!important}
 
 /* v60：會後摘要的說話者名字 */
 .spkBox{margin:6px 0 8px;font-size:14px}.spkBox .row{display:flex;align-items:center;gap:8px;margin:4px 0}.spkBox input{width:9em;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text)}.spkBox .eg{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+
+/* v61：語言多了「中文」「混講」，iPhone 上按鈕窄一點 */
+.ios .lang{padding:8px 9px;font-size:16px}

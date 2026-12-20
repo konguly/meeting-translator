@@ -4,8 +4,12 @@
 
   var LANGS = {
     ja: { label: '日文', short: '日', rec: 'ja-JP' },
-    en: { label: '英文', short: '英', rec: 'en-US' }
+    en: { label: '英文', short: '英', rec: 'en-US' },
+    // v61：純中文會議紀錄（只聽打不翻譯）、多語混講（Soniox 判斷每句的語言，非中文翻成中文）；兩種都用 Soniox 串流辨識
+    zh: { label: '中文', short: '中', rec: 'zh-TW' },
+    mix: { label: '多語混講', short: '混', rec: '' }
   };
+  function soloLang(l) { return l === 'zh' || l === 'mix'; }   // 只能用 Soniox 的語言選項
   var LS = 'mt.';
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   var HAS_TR = typeof self.Translator !== 'undefined';
@@ -675,14 +679,17 @@
     return zh;
   }
   function touch() { st.lastAct = Date.now(); }
+  // 混講時，還不知道這句是什麼語言，先用上一句 Soniox 判斷的語言
+  function srcLang() { return st.src === 'mix' ? (sx.lastLang || 'zh') : st.src; }
   function curSeg(lang) {
-    if (!st.cur) { st.cur = newSeg(lang || st.src); st.cur.base = ''; st.cur.live = ''; }
+    if (!st.cur) { st.cur = newSeg(lang || srcLang()); st.cur.base = ''; st.cur.live = ''; }
     return st.cur;
   }
   function updCur() {
     var c = st.cur; if (!c) return;
     var t = joinTx(c.lang, c.base, c.live);
     if (t !== c.src) { c.src = t; c.dirty = true; }
+    if (c.lang === 'zh') { c.zh = toTW(t); c.dirty = false; }
     if (!c.src && !cl.pendingN) { removeSeg(c); st.cur = null; return; }
     renderSeg(c);
   }
@@ -762,6 +769,7 @@
     if (!text) { removeSeg(c); return; }
     c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on || sx.on || sx.closing;
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
+    if (c.lang === 'zh') { c.zh = toTW(c.src); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
     renderSeg(c);
     finalsQ.push(c);
     if (sxTr()) sx.tq.push(c);
@@ -1149,7 +1157,7 @@
     var AC = window.AudioContext || window.webkitAudioContext;
     var ctx = (cl.preCtx && cl.preCtx.state !== 'closed') ? cl.preCtx : new AC();
     cl.preCtx = null;
-    sx.ctx = ctx; sx.on = true; sx.lang = st.src; sx.fin = ''; sx.nf = ''; sx.pend = []; sx.tries = 0; sx.spRuns = [];
+    sx.ctx = ctx; sx.on = true; sx.lang = st.src; sx.fin = ''; sx.nf = ''; sx.pend = []; sx.tries = 0; sx.spRuns = []; sx.lnRuns = []; sx.lastLang = '';
     sx.quietMs = 0; sx.hinted = false; sx.frames = 0;
     if (ctx.state === 'suspended') ctx.resume();
     sxConnect();
@@ -1178,7 +1186,8 @@
   }
   function sxConfig(lang, key) {
     var cfg = { model: SX_MODEL, audio_format: 'pcm_s16le', sample_rate: CR, num_channels: 1,
-                language_hints: [lang], enable_endpoint_detection: true };
+                language_hints: lang === 'mix' ? ['zh', 'ja', 'en'] : [lang], enable_endpoint_detection: true };
+    if (lang === 'mix') cfg.enable_language_identification = true;
     // v60：分出說話者（每個字標第幾位），給會後摘要用；Soniox 不接受時改成不分（sx.noDiar）
     if (!sx.noDiar) cfg.enable_speaker_diarization = true;
     if (sx.auth === 'msg') cfg.api_key = key;   // 舊的做法：金鑰放在第一個訊息（2027/1/15 以後 Soniox 不收）
@@ -1258,6 +1267,30 @@
     for (var key in cnt) if (!best || cnt[key] > cnt[best]) best = key;
     return best;
   }
+  // 混講：每段字是什麼語言（Soniox 的 language），切出去時取最多的；日文、中文以外的都照英文的規則（用空格接）
+  function normLang(l) { l = String(l || '').toLowerCase(); return /^(zh|yue|cmn)/.test(l) ? 'zh' : l === 'ja' ? 'ja' : l ? 'en' : ''; }
+  function lnPush(n, l) {
+    if (sx.lang !== 'mix' || !n) return; sx.lnRuns = sx.lnRuns || [];
+    var v = normLang(l), last = sx.lnRuns[sx.lnRuns.length - 1];
+    if (last && last[1] === v) last[0] += n; else sx.lnRuns.push([n, v]);
+  }
+  function lnTake(n) {
+    if (sx.lang !== 'mix') return sx.lang;
+    var cnt = {}, best = '', runs = sx.lnRuns || [];
+    while (n > 0 && runs.length) {
+      var r = runs[0], k = Math.min(n, r[0]);
+      if (r[1]) cnt[r[1]] = (cnt[r[1]] || 0) + k;
+      r[0] -= k; n -= k; if (!r[0]) runs.shift();
+    }
+    for (var key in cnt) if (!best || cnt[key] > cnt[best]) best = key;
+    best = best || sx.lastLang || 'zh'; sx.lastLang = best;
+    return best;
+  }
+  function lnPeek() {
+    if (sx.lang !== 'mix') return sx.lang;
+    var r = (sx.lnRuns || []).filter(function (x) { return x[1]; })[0];
+    return r ? r[1] : (sx.lastLang || 'zh');
+  }
   function sxTokens(tokens) {
     if (!tokens.length) return;
     var nf = '', end = false, trFin = '', tnf = '';
@@ -1266,10 +1299,11 @@
       if (x === '<end>') { if (t.is_final) end = true; continue; }
       if (x === '<fin>') continue;
       if (t.translation_status === 'translation') {   // Soniox 串流翻譯的譯文
+        if (t.source_language && normLang(t.source_language) === 'zh') { if (t.is_final) sx.chars += x.length; continue; }   // 混講：中文不用翻（萬一送回來也不放）
         if (t.is_final) { trFin += x; sx.chars += x.length; } else tnf += x;
         continue;
       }
-      if (t.is_final) { sx.fin += x; sx.chars += x.length; spPush(x.length, t.speaker); } else nf += x;
+      if (t.is_final) { sx.fin += x; sx.chars += x.length; spPush(x.length, t.speaker); lnPush(x.length, t.language); } else nf += x;
     }
     sx.nf = nf; sx.tries = 0;
     if (nf || sx.fin || end) touch();
@@ -1278,11 +1312,12 @@
   }
   /* Soniox 串流翻譯：譯文跟原文不是一句對一句送回來，照順序分給還沒翻好的句子。
      已定稿的句子遇到中文句號就換下一句；沒有句號時，譯文停 1.5 秒沒再來就算這句翻完。 */
-  function sxTr() { return engine() === 'soniox'; }
+  function sxTr() { return engine() === 'soniox' && st.src !== 'zh'; }
   var ZH_END = /[。？！?!]+[」』）)]?/;
   function sxTarget() {
     while (sx.tq.length && (sx.tq[0].done || !sx.tq[0].src)) sx.tq.shift();
-    return sx.tq[0] || (st.cur && st.cur.src ? st.cur : null) || lastFinal();
+    var lf = lastFinal();
+    return sx.tq[0] || (st.cur && st.cur.src && st.cur.lang !== 'zh' ? st.cur : null) || (lf && lf.lang !== 'zh' ? lf : null);
   }
   function sxAddTr(text) {
     var guard = 0;
@@ -1318,16 +1353,16 @@
   }, 300);
   // end：Soniox 說這句講完了，全部定稿。沒講完時，裡面已經確定、有句尾標點的部分先送出去翻
   function sxFlush(end, withNf) {
-    var lang = sx.lang;
+    var lang = lnPeek();
     if (end) {
-      var all = (sx.fin + (withNf ? sx.nf : '')).trim(), sp0 = spTake(sx.fin.length);
+      var all = (sx.fin + (withNf ? sx.nf : '')).trim(), sp0 = spTake(sx.fin.length), ln0 = lnTake(sx.fin.length);
       sx.fin = ''; if (withNf) sx.nf = '';
-      if (all) addPiece(all, lang, { cloud: true, sx: true, sp: sp0 });
+      if (all) addPiece(all, ln0, { cloud: true, sx: true, sp: sp0 });
       if (st.cur && (st.cur.base || '').trim()) { st.cur.live = ''; finalizeCur(); }
     } else {
       var cut = lastInnerEnd(lang, (st.cur && st.cur.base) || '', sx.fin);
-      if (cut > 0) { var head = sx.fin.slice(0, cut).trim(), sp1 = spTake(cut); sx.fin = sx.fin.slice(cut); if (head) addPiece(head, lang, { cloud: true, sx: true, sp: sp1 }); }
-      else if (tooLong(lang, sx.fin.trim())) { var whole = sx.fin.trim(), sp2 = spTake(sx.fin.length); sx.fin = ''; addPiece(whole, lang, { cloud: true, sx: true, sp: sp2 }); }   // 一直講沒有句號：太長就先切
+      if (cut > 0) { var head = sx.fin.slice(0, cut).trim(), sp1 = spTake(cut), ln1 = lnTake(cut); sx.fin = sx.fin.slice(cut); if (head) addPiece(head, ln1, { cloud: true, sx: true, sp: sp1 }); }
+      else if (tooLong(lang, sx.fin.trim())) { var whole = sx.fin.trim(), sp2 = spTake(sx.fin.length), ln2 = lnTake(sx.fin.length); sx.fin = ''; addPiece(whole, ln2, { cloud: true, sx: true, sp: sp2 }); }   // 一直講沒有句號：太長就先切
     }
     setInterim((sx.fin + sx.nf).trim());
   }
@@ -1378,7 +1413,7 @@
     sxFlush(true, true);
     var ws = sx.ws; sx.ws = null;
     if (ws) { ws._fatal = true; try { if (ws.readyState === 1) ws.send(''); ws.close(); } catch (e) {} }
-    sx.lang = st.src; sx.tries = 0;
+    sx.lang = st.src; sx.tries = 0; sx.lnRuns = [];
     sxConnect();
   }
 
@@ -1391,7 +1426,7 @@
     st.quickEnds = 0; st.retries = 0; st.hangs = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     clearEmpty();
-    if (engine() === 'chrome') getTranslator(st.src);
+    if (engine() === 'chrome') { if (st.src === 'mix') { getTranslator('ja'); getTranslator('en'); } else if (st.src !== 'zh') getTranslator(st.src); }
     else if (engine() === 'soniox') {}
     else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
     if (mode === 'soniox') startSoniox();
@@ -1499,13 +1534,14 @@
       else s += '辨識 ' + usd$(a) + '・翻譯 ' + usd$(cu.usd) + '・合計 ' + usd$(a + cu.usd);
       setStatus(s, true); return;
     }
-    var t = trLabel(st.src);
+    var t = trLabel(soloLang(st.src) ? 'ja' : st.src);
     var parts = [];
     if (st.running) parts.push('正在聽' + L + (sx.on ? '（Soniox 串流辨識，' + sxCost() + '）' : cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : st.rec && st.rec._local ? '（本機辨識）' : ''));
     else if (asrMode() === 'soniox') parts.push('對方說' + L + '，按開始（Soniox 串流辨識' + (sxKey() ? '' : '，還沒填金鑰') + (sx.sec ? '；' + sxCost() : '') + '）');
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
     else parts.push('對方說' + L + '，按開始');
-    if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯（費用算在辨識裡）');
+    if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯');
+    else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯（費用算在辨識裡）');
     else if (engine() === 'claude') parts.push('翻譯：Claude 雲端翻譯（' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '，' + claudeCost() : '') : '，還沒填金鑰') + '）');
     else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]) + (cu.calls ? '（Claude 雲端翻譯已花約 ' + money(cu.usd) + '）' : ''));
     var oaUsd = cl.sentSec / 60 * OA_PRICE + sxUsd();
@@ -1528,9 +1564,14 @@
     var changed = lang !== st.src;
     st.src = lang; store('src', lang);
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
-    if (HAS_TR && fromUser && engine() === 'chrome' && st.trState[lang] !== 'unavailable') getTranslator(lang);
+    if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
+    if (HAS_TR && fromUser && engine() === 'chrome' && lang === 'mix') { getTranslator('ja'); getTranslator('en'); }
+    if (soloLang(lang) && asrMode() !== 'soniox') {   // 中文、混講要靠 Soniox
+      if (fromUser) toast(LANGS[lang].label + '要用 Soniox 串流辨識，聽打一起換過去');
+      setAsr('soniox'); updateStatus(); return;
+    }
     if (changed && st.running) restartRec();
-    updateStatus();
+    updateStatus(); renderChecks();
   }
   Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) {
     b.addEventListener('click', function () { setSrc(b.getAttribute('data-lang'), true); });
@@ -1698,6 +1739,7 @@
   // 切換聽打方式；正在聽的話，直接換過去繼續聽
   function setAsr(m) {
     if (m === asrMode()) { renderAsr(); return; }
+    if (m === 'browser' && soloLang(st.src)) { toast('Chrome 內建辨識沒有' + LANGS[st.src].label + '，語言改回日文'); setSrc('ja'); }
     var was = st.running, old = st.rec, fromCloud = cl.on || sx.on;
     if (was) stopAll();
     if (old) { try { old.abort(); } catch (e) {} }
