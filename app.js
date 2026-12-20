@@ -1147,11 +1147,14 @@
   function sxKey() { return (load('skey', '') || '').trim(); }
   var sx = { on: false, closing: false, ws: null, stream: null, ctx: null, node: null, srcNode: null, lang: 'ja',
              fin: '', nf: '', tnf: '', tq: [], lastTrAt: 0, sec: 0, chars: 0, tries: 0, pend: [], auth: 'proto', quietMs: 0, hinted: false, doneT: null };
+  // v62：譯文的字（sx.trChars）另外算，費用列的「翻譯」才不會一直是 0（以前譯文也算進 sx.chars，全部記在辨識）
+  function sxAsrUsd() { return sx.sec / 3600 * SX_AUDIO_HR + sx.chars * SX_PER_CHAR; }
+  function sxTrUsd() { return (sx.trChars || 0) * SX_PER_CHAR; }
   function sxCost() {
-    var min = sx.sec / 60, usd = sx.sec / 3600 * SX_AUDIO_HR + sx.chars * SX_PER_CHAR;
+    var min = sx.sec / 60, usd = sxAsrUsd();
     return '已連線 ' + (min < 10 ? min.toFixed(1) : Math.round(min)) + ' 分鐘，約 ' + money(usd);
   }
-  function sxUsd() { return sx.sec / 3600 * SX_AUDIO_HR + sx.chars * SX_PER_CHAR; }
+  function sxUsd() { return sxAsrUsd() + sxTrUsd(); }
   function startSoniox() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { stopAll('這個瀏覽器不能錄音'); return; }
     if (!window.WebSocket) { stopAll('這個瀏覽器不能用 Soniox 串流辨識'); return; }
@@ -1301,8 +1304,8 @@
       if (x === '<end>') { if (t.is_final) end = true; continue; }
       if (x === '<fin>') continue;
       if (t.translation_status === 'translation') {   // Soniox 串流翻譯的譯文
-        if (t.source_language && normLang(t.source_language) === 'zh') { if (t.is_final) sx.chars += x.length; continue; }   // 混講：中文不用翻（萬一送回來也不放）
-        if (t.is_final) { trFin += x; sx.chars += x.length; } else tnf += x;
+        if (t.source_language && normLang(t.source_language) === 'zh') { if (t.is_final) sx.trChars = (sx.trChars || 0) + x.length; continue; }   // 混講：中文不用翻（萬一送回來也不放）
+        if (t.is_final) { trFin += x; sx.trChars = (sx.trChars || 0) + x.length; } else tnf += x;
         continue;
       }
       if (t.is_final) { sx.fin += x; sx.chars += x.length; spPush(x.length, t.speaker); lnPush(x.length, t.language); } else nf += x;
@@ -1383,6 +1386,8 @@
     if (ws && ws._ready && ws.readyState === 1) { ws.send(b); sx.sec += d.length / CR; }
     else { sx.pend.push(b); if (sx.pend.length > 120) sx.pend.shift(); }   // 連線中：先存著（最多約 10 秒）
   }
+  // v62：講話途中每 2 秒更新上方的費用（以前只在開始、停止時更新）；斷線重連、沒聽到聲音的提示不蓋掉
+  setInterval(function () { if (sx.on && st.running && !sx.hinted && sx.ws && sx.ws._ready) updateStatus(); }, 2000);
   function sxStopMic() {
     if (sx.node) { sx.node.onaudioprocess = null; try { sx.node.disconnect(); sx.srcNode.disconnect(); } catch (e) {} }
     if (sx.stream) sx.stream.getTracks().forEach(function (t) { t.stop(); });
@@ -1530,10 +1535,10 @@
     if (IS_IOS) {   // iPhone：一行就好
       var isx = asrMode() === 'soniox';
       var miss = [sxKey() ? '' : 'Soniox'].filter(Boolean);
-      var a = cl.sentSec / 60 * OA_PRICE + sxUsd(), s = (st.running ? '正在聽' : '') + L + '｜';
+      var a = cl.sentSec / 60 * OA_PRICE + sxAsrUsd(), tr = sxTrUsd() + cu.usd, s = (st.running ? '正在聽' : '') + L + '｜';
       if (miss.length) s += '還沒填 ' + miss.join('、') + ' 金鑰';
       else if (!cl.sentSec && !sx.sec && !cu.calls) s += st.running ? '等對方講話' : '按開始';
-      else s += '辨識 ' + usd$(a) + '・翻譯 ' + usd$(cu.usd) + '・合計 ' + usd$(a + cu.usd);
+      else s += '辨識 ' + usd$(a) + '・翻譯 ' + usd$(tr) + '・合計 ' + usd$(a + tr);
       setStatus(s, true); return;
     }
     var t = trLabel(soloLang(st.src) ? 'ja' : st.src);
@@ -1543,11 +1548,11 @@
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
     else parts.push('對方說' + L + '，按開始');
     if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯');
-    else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯（費用算在辨識裡）');
+    else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯' + (sx.trChars ? '（約 ' + money(sxTrUsd()) + '）' : ''));
     else if (engine() === 'claude') parts.push('翻譯：Claude 雲端翻譯（' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '，' + claudeCost() : '') : '，還沒填金鑰') + '）');
     else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]) + (cu.calls ? '（Claude 雲端翻譯已花約 ' + money(cu.usd) + '）' : ''));
     var oaUsd = cl.sentSec / 60 * OA_PRICE + sxUsd();
-    if (cu.calls && (cl.sentSec || sx.sec)) parts.push('合計約 ' + money(oaUsd + cu.usd));
+    if ((cu.calls || sx.trChars) && (cl.sentSec || sx.sec)) parts.push('合計約 ' + money(oaUsd + cu.usd));
     setStatus(parts.join(' ｜ '));
   }
   function checkBrowser() {
