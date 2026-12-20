@@ -1119,7 +1119,7 @@
       }
       if (st.icut) interim = cutPrefix(st.icut, interim);
       setInterim(interim);
-      st.quickEnds = 0; st.retries = 0; st.hangs = 0;
+      st.quickEnds = 0; st.retries = 0; st.hangs = 0; st.mute = 0;
       r._gotResult = true;
     };
     r.onerror = function (e) {
@@ -1158,6 +1158,18 @@
     };
 
     r.onaudiostart = function () { r._audio = true; };
+    // v77：本機辨識聽到聲音卻一直沒出字（Jason 12/20 中文本機辨識一個字都沒有）：8 秒後改用 Google 雲端辨識
+    // 雲端辨識也一樣：聽到聲音 8 秒都沒出字，就重開一次，再不行在上方說明
+    r.onspeechstart = function () {
+      if (r._speechT) return;
+      r._speechT = setTimeout(function () {
+        if (st.rec !== r || !st.running || r._gotResult || r._ended) return;
+        if (r._local) { localFail(lang); toast(LANGS[lang].label + '的本機辨識沒有出字，改用 Google 雲端辨識'); }
+        else if ((st.mute = (st.mute || 0) + 1) >= 2) toast('聽得到聲音，但 Chrome 的' + LANGS[lang].label + '語音辨識沒有出字。可以把聲音開大一點，或改用 Soniox 串流辨識。');
+        r._retry = true; try { r.abort(); } catch (e) {}
+        setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
+      }, 8000);
+    };
     st.rec = r;
     st.lastStart = Date.now();
     try { r.start(); } catch (e) { /* 已在進行中 */ }
