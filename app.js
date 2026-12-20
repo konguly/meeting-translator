@@ -692,7 +692,7 @@
     (self.__mtPcLib ? Promise.resolve(self.__mtPcLib) : import(PC_LIB)).then(function (m) {   // __mtPcLib：測試用
       m.env.allowLocalModels = false;
       return m.pipeline('token-classification', PC_MODEL, { dtype: 'q8', device: 'wasm', progress_callback: function (p) {
-        if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); } }
+        if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); renderChecks(); } }
       } });
     }).then(function (t) {
       pc.tagger = t; pc.state = 'ready'; pc.cached = true; store('punctDl', '1');
@@ -1750,7 +1750,7 @@
       var a = asrLabel(l); a = [a[0], a[1] + '；不分說話者'];   // v68：Chrome 內建三種語言都不分說話者
       html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
-    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? '已開啟' : pc.state === 'loading' ? (pc.cached ? '載入中' : '下載中') : pc.state === 'error' ? '載不起來，用停頓斷句' : pc.state === 'checking' ? '檢查中' : '還沒下載（按下面的「下載補標點小模型」）'));
+    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? '已開啟' : pc.state === 'loading' ? (pc.cached ? '載入中' : '下載中 ' + pc.pct + '%') : pc.state === 'error' ? '載不起來，用停頓斷句' : pc.state === 'checking' ? '檢查中' : '還沒下載（按下面的「下載補標點小模型」）'));
     html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
     // 翻譯
     html += '<li class="grp">翻譯</li>';
