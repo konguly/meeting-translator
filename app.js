@@ -648,10 +648,16 @@
       }
       return text;
     }
-    var pp = prev.replace(/[、。．？！?!\s]/g, '').slice(-80), tt = text.replace(/\s/g, '');
+    // v84：標點（含補標點模型加的逗號）兩邊都不算，比對完再對回原文的位置（以前上一句有「，」就比不到，同一段出現兩次）
+    var PUN = /[、。．？！?!，,：:；;\s「」]/;
+    var pp = prev.replace(/[、。．？！?!，,：:；;\s「」]/g, '').slice(-80), tt = '', map = [];
+    for (var j = 0; j < text.length; j++) if (!PUN.test(text.charAt(j))) { tt += text.charAt(j); map.push(j); }
     for (var s2 = 0; s2 <= 2 && s2 < tt.length; s2++) {
       for (var k2 = Math.min(pp.length, tt.length - s2); k2 >= 5; k2--) {
-        if (tt.substr(s2, k2) === pp.slice(pp.length - k2)) return tt.slice(s2 + k2);
+        if (tt.substr(s2, k2) === pp.slice(pp.length - k2)) {
+          var e2 = s2 + k2; if (e2 >= map.length) return '';
+          return text.slice(map[e2]).replace(/^[、。，,：:；;\s]+/, '').trim();
+        }
       }
     }
     return text;
@@ -1062,16 +1068,14 @@
   //（安靜時重開也沒關係），講到一半沒新結果 4 秒才重開。以前 6 秒＋等 1 秒太慢。
   setInterval(function () {
     var now = Date.now(), gap = now - (st.tickAt || now); st.tickAt = now;
-    if (st.running && gap > 1500) asrLog('網頁被卡住 ' + gap + ' ms');   // v84：看是不是電腦忙到網頁停住
+    if (st.running && gap > 1500) { asrLog('網頁被卡住 ' + gap + ' ms'); st.lastResult = now; return; }   // v84：網頁剛被卡住，Chrome 的字可能還在排隊，這次不算沒結果
     var r = st.rec;
     if (!st.running || !r || cl.on || sx.on || r._ended) return;
     // v84：重開後的新辨識一直沒出字也要重開（Jason 12/20 文字檔：第二句後就完全停了，沒有接回來）
-    var wait = !r._gotResult ? 8000 : r._afterFinal ? 2000 : 4000;
+    // v84：v83 的 2 秒太急，Chrome 雲端常要 1～3 秒才回字，重開反而把正在講的話丟掉（Jason：字用跳的）
+    var wait = !r._gotResult ? 8000 : r._afterFinal ? 5000 : 6000;
     if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < wait) return;
-    st.lastResult = Date.now(); asrLog('#' + r._id + ' ' + (wait / 1000) + ' 秒沒有新結果，重開');
-    st.rec = null;
-    try { r.abort(); } catch (e) {}
-    startRec();
+    st.lastResult = Date.now(); swapRec(r, (wait / 1000) + ' 秒沒有新結果，重開');
   }, 250);
 
   /* ---------- 存檔（重新整理也不會不見） ---------- */
@@ -1137,6 +1141,18 @@
     var el = $('#asrLog'); if (el) el.textContent = alog.slice().reverse().join('\n');
   }
   function localFail(lang) { asrLog('本機辨識不能用，改用 Google 雲端（' + lang + '）'); asrMemSet(lang, 0); st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
+  // v84：重開辨識：先 abort 舊的，等它真的結束（最多 0.8 秒）再開新的。
+  // 舊的還沒結束就開新的，Chrome 有時新的收不到音，連續幾次後整個停掉（Jason 12/20：只出兩句就回到「開始」）
+  function swapRec(r, why) {
+    if (why) asrLog('#' + r._id + ' ' + why);
+    if (st.rec === r) st.rec = null;
+    r._retry = true;
+    var done = false;
+    function go() { if (done) return; done = true; if (st.running && !st.rec) startRec(); }
+    r._onEnded = go;
+    try { r.abort(); } catch (e) {}
+    setTimeout(go, 800);
+  }
   function startRec() {
     var lang = st.src;
     var r = new SR();
@@ -1193,6 +1209,7 @@
     };
     r.onend = function () {
       r._ended = true;
+      if (r._onEnded) setTimeout(r._onEnded, 50);
       asrLog('#' + r._id + ' 結束，共 ' + r._n + ' 次結果' + (st.rec !== r ? '（舊的）' : ''));
       if (st.rec !== r) return;
       flushInterim();
@@ -1216,8 +1233,7 @@
         asrLog('#' + r._id + ' 聽到聲音 8 秒沒出字，重開');
         if (r._local) { localFail(lang); toast(LANGS[lang].label + '的本機辨識沒有出字，改用 Google 雲端辨識'); }
         else if ((st.mute = (st.mute || 0) + 1) >= 2) toast('聽得到聲音，但 Chrome 的' + LANGS[lang].label + '語音辨識沒有出字。可以把聲音開大一點，或改用 Soniox 串流辨識。');
-        r._retry = true; try { r.abort(); } catch (e) {}
-        setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
+        swapRec(r);
       }, 8000);
     };
     st.rec = r;
@@ -1227,13 +1243,10 @@
     setTimeout(function () {
       if (st.rec !== r || !st.running || r._audio || r._gotResult || r._ended) return;
       st.hangs = (st.hangs || 0) + 1; asrLog('#' + r._id + ' 沒開始收音，重開（第 ' + st.hangs + ' 次）');
-      if (st.hangs > 4) { stopAll('內建語音辨識沒有開始收音，請按「開始」再試一次。'); return; }
+      if (st.hangs > 15) { stopAll('內建語音辨識一直沒有開始收音，請按「開始」再試一次。'); return; }
       if (r._local) localFail(lang);   // v79：本機辨識卡住一次就改用 Google 雲端
       setStatus('正在重新接上內建語音辨識…');
-      r._retry = true;
-      try { r.abort(); } catch (e) {}
-      // 有些情況 abort 也不會結束：1 秒後直接換一個新的
-      setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
+      swapRec(r);
     }, r._local ? 3000 : 4000);
     updateStatus();
   }
@@ -1771,7 +1784,7 @@
     if (cloudMode && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (mode === 'soniox' && !sxKey()) { askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰'); return; }
     if (mode === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome，或在「設定與檢查」改用 Soniox 串流辨識'); return; }
-    st.running = true;
+    st.running = true; st.stopMsg = '';
     st.quickEnds = 0; st.retries = 0; st.hangs = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     clearEmpty();
@@ -1794,6 +1807,7 @@
     if (!cl.pendingN && !sx.closing) finalizeCur();
     $('#mic').classList.remove('on'); $('#mic').textContent = '🎤 開始';
     if (st.wake) { try { st.wake.release(); } catch (e) {} st.wake = null; }
+    st.stopMsg = msg || '';
     if (msg) { setStatus(msg); toast(msg); } else updateStatus();
   }
   function restartRec() {
@@ -1902,6 +1916,7 @@
     else if (asrMode() === 'soniox') parts.push('對方說' + L + '，按開始（Soniox 串流辨識' + (sxKey() ? '' : '，還沒填金鑰') + (sx.sec ? '；' + sxCost() : '') + '）');
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
     else parts.push('對方說' + L + '，按開始' + (asrMode() === 'browser' && st.src !== 'zh' ? '（Chrome 內建，不分說話者）' : ''));
+    if (!st.running && st.stopMsg) parts.unshift('已停止：' + st.stopMsg);   // v84：自己停掉的原因一直留著，不會被蓋掉
     if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯' + (asrMode() === 'browser' ? '，不分說話者' : ''));
     else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯' + (sx.trChars ? '（約 ' + money(sxTrUsd()) + '）' : ''));
     else if (engine() === 'claude') parts.push('翻譯：Claude 雲端翻譯（' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '，' + claudeCost() : '') : '，還沒填金鑰') + '）');
