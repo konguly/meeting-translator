@@ -141,8 +141,9 @@
     // v57：iPhone 只用 Soniox 串流辨識＋Soniox 串流翻譯（Jason 12/19）
     if (IS_IOS) return 'soniox';
     if (load('engine', 'chrome') === 'soniox' && asrMode() === 'soniox') return 'soniox';
-    if (!HAS_TR) return 'claude';
-    return load('engine', 'chrome') === 'claude' ? 'claude' : 'chrome';
+    // v64：Claude 雲端翻譯拿掉了（Jason 12/20），以前選它的改用 Chrome 內建；沒有 Chrome 內建翻譯的裝置只能用 Soniox
+    if (!HAS_TR) return 'soniox';
+    return 'chrome';
   }
   function claudeModel() { var m = load('cmodel', 'claude-haiku-5-5'); return MODELS[m] ? m : 'claude-haiku-5-5'; }
   function claudeKey() { return (load('ckey', '') || '').trim(); }
@@ -307,6 +308,7 @@
       });
       return stream.finalMessage().then(function (m) {
         addClaudeUsage(m, model);
+        if (gen !== sum.gen) return;   // 整理到一半按了「清除」
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
         var z = applyGloss(fixZh(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('')));
         if (!notZh(z, text)) return z;
@@ -903,7 +905,7 @@
   var CR = 16000;                      // 送出去的取樣率
   var HALLU = /^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしくお願いします|お願いします)?|お疲れ様でした|thank you( so much)? for watching|thanks for watching|subtitles by.*|字幕.*|\.+|…+)[。.!！\s]*$/i;
   // v57：OpenAI 雲端辨識從畫面拿掉（Jason 12/19），以前存的 openai 當 Chrome 內建；iPhone 一律 Soniox
-  function asrMode() { if (IS_IOS) return 'soniox'; return load('asr', 'browser') === 'soniox' ? 'soniox' : 'browser'; }
+  function asrMode() { if (IS_IOS || !HAS_TR) return 'soniox'; return load('asr', 'browser') === 'soniox' ? 'soniox' : 'browser'; }
   function oaKey() { return (load('okey', '') || '').trim(); }
   var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
              noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja',
@@ -1516,8 +1518,8 @@
       html += sub(tj[0], '日文 → 中文：' + tj[1]);
       html += sub(te[0], '英文 → 中文：' + te[1]);
     }
-    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰') + (engine() === 'claude' ? NOW : ''));
     html += li(sxKey() && asrMode() === 'soniox' ? 'ok' : 'mid', 'Soniox 串流翻譯：' + (asrMode() === 'soniox' ? (sxKey() ? '可以用' : '還沒填 Soniox 金鑰') : '要配 Soniox 串流辨識') + (engine() === 'soniox' ? NOW : ''));
+    html += '<li class="grp">會後摘要</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰（只有會後摘要要用）'));
     $('#checks').innerHTML = html;
     var need = HAS_TR && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable' || st.trState.ja === 'error' || st.trState.en === 'error');
     $('#prepTr').hidden = !HAS_TR;
@@ -1641,7 +1643,9 @@
     }
     clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
     st.segs = []; st.cur = null; finalsQ = []; lastPiece = { text: '', at: 0 };
-    store('log', []); store('spk', '{}'); showEmpty(); toast('已清除');
+    store('log', []); store('spk', '{}');
+    sum.gen++; sum.busy = false; sum.text = ''; sum.usd = 0; sum.at = 0; $('#sumText').textContent = ''; $('#sumBox').hidden = true;   // v64：會後摘要也一起清掉（Jason 12/20）
+    showEmpty(); toast('已清除');
   });
 
   function openSetup() {
@@ -1674,7 +1678,6 @@
     $('#engineBtn').textContent = '翻譯：' + (e === 'soniox' ? 'Soniox 串流翻譯' : e === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建');
     Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = !HAS_TR && r.value === 'chrome'; });
     $('#engChromeNote').textContent = HAS_TR ? '免費。在這台電腦上用 Chrome 翻譯，講到一半就會先翻。' : '這台裝置沒有，只有電腦版 Chrome 138 以上才有。';
-    $('#claudeBox').hidden = !(e === 'claude' || IS_IOS || st.sumKey);
     updateStatus(); checkBrowser();
   }
   function askKey(msg) {
@@ -1689,7 +1692,7 @@
     $('#keyChange').hidden = !k; $('#keyDel').hidden = !k;
   }
   function setEngine(e) {
-    if (e === 'chrome' && !HAS_TR) { toast('這台裝置沒有 Chrome 內建翻譯，只能用 Claude 雲端翻譯'); renderEngine(); return; }
+    if (e === 'chrome' && !HAS_TR) { toast('這台裝置沒有 Chrome 內建翻譯，只能用 Soniox 串流翻譯'); renderEngine(); return; }
     var wasSx = engine() === 'soniox';
     if (e === 'soniox') {
       store('engine', 'soniox');
@@ -1697,20 +1700,19 @@
       else if (sx.on && !wasSx) sxSwitchLang();   // 重新連線，這次請 Soniox 一起翻
       renderEngine(); renderChecks(); return;
     }
-    store('engine', e);
+    e = 'chrome'; store('engine', e);
     if (wasSx) {
       // 還沒翻好的句子交給新的翻譯方式；重新連線，不再請 Soniox 翻（省錢）
       sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; finalsQ.push(t); } });
       sx.tq = []; sx.tnf = '';
       if (sx.on) sxSwitchLang();
     }
-    if (e === 'claude') { loadSDK().catch(function () {}); if (!claudeKey()) askKey('要用 Claude 雲端翻譯，請先貼上你自己的 Claude API 金鑰'); }
-    else getTranslator(st.src);
+    getTranslator(st.src);
     renderEngine(); renderChecks();
   }
-  // Chrome 內建 → Claude 雲端翻譯 → Soniox 串流翻譯 → Chrome 內建
+  // Chrome 內建 ⇄ Soniox 串流翻譯（v64 拿掉 Claude 雲端翻譯）
   $('#engineBtn').addEventListener('click', function () {
-    var order = HAS_TR ? ['chrome', 'claude', 'soniox'] : ['claude', 'soniox'];
+    var order = HAS_TR ? ['chrome', 'soniox'] : ['soniox'];
     var n = order[(order.indexOf(engine()) + 1) % order.length];
     setEngine(n);
     if (engine() === n) toast('改用 ' + (n === 'soniox' ? 'Soniox 串流翻譯' : n === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建翻譯'));
@@ -1871,7 +1873,7 @@
 
 
   /* ---------- 會後摘要（v57）：最近的原文和譯文交給 Claude 產生會議紀要，可複製、下載 ---------- */
-  var sum = { text: '', busy: false, usd: 0, at: 0 };
+  var sum = { text: '', busy: false, usd: 0, at: 0, gen: 0 };
   var SUM_MAX = 60000;   // 最多送最近約 6 萬字（一兩個小時的會議）
   // v60：說話者（Soniox 串流辨識分出來的「1」「2」…），名字可以在摘要視窗裡改，存在這台裝置
   function spNames() { try { return JSON.parse(load('spk', '{}')) || {}; } catch (e) { return {}; } }
@@ -1938,7 +1940,7 @@
     if (!claudeKey()) { $('#sumBox').hidden = true; st.sumKey = true; renderEngine(); askKey('會後摘要用 Claude 產生，請先貼上你自己的 Claude API 金鑰'); return; }
     var src = sumSource();
     if (!src.count) { toast('還沒有內容'); return; }
-    sum.busy = true; sum.text = '';
+    sum.busy = true; sum.text = ''; var gen = ++sum.gen;
     var model = claudeModel(), part = src.count < src.total ? '最近的 ' + src.count + ' 句（共 ' + src.total + ' 句）' : src.count + ' 句';
     sumShow('Claude 正在整理' + part + '，約十幾秒到一分鐘…');
     getClient().then(function (c) {
@@ -1953,7 +1955,7 @@
       if (model === 'claude-sonnet-5-5') { params.betas = ['server-side-fallback-2026-07-01']; params.fallbacks = 'default'; stream = c.beta.messages.stream(params); }
       else stream = c.messages.stream(params);
       var acc = '';
-      stream.on('text', function (d) { acc += d; sum.text = toTW(acc); $('#sumText').textContent = sum.text; });
+      stream.on('text', function (d) { if (gen !== sum.gen) return; acc += d; sum.text = toTW(acc); $('#sumText').textContent = sum.text; });
       return stream.finalMessage().then(function (m) {
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
         var u = m.usage || {}, pr = CLAUDE_PRICE[m.model] || CLAUDE_PRICE[model] || CLAUDE_PRICE['claude-haiku-5-5'];
@@ -1964,6 +1966,7 @@
         sumShow('整理了' + part + '，用 ' + MODELS[model].replace(/（.*/, '') + '，這次約 ' + money(usd) + '。內容來自語音辨識和即時翻譯，重要的數字和名字請再對一下。');
       });
     }).catch(function (e) {
+      if (gen !== sum.gen) return;
       sum.busy = false;
       sumShow('✗ 沒有產生摘要' + (e && e.refusal ? '（Claude 沒有整理這段內容）' : claudeErrText(e)));
     });
@@ -2040,13 +2043,7 @@
   if (IS_IOS) {   // iPhone：短一點的字，排成一行
     $('#setupBtn').textContent = '設定'; $('#copyBtn').textContent = '複製'; $('#dlBtn').textContent = '下載'; $('#showSrcTxt').textContent = '原文'; $('#sumBtn').textContent = '摘要';
     $('#checkTitle').textContent = '這台 iPhone 能不能用'; $('#asrTitle').textContent = '語音辨識'; $('#engTitle').textContent = '翻譯';
-    // v58：iPhone 的 Claude 金鑰只給會後摘要用，放到自己的「會後摘要」標題下，說明和費用也改成摘要的
-    var sumH = document.createElement('h3'); sumH.textContent = '會後摘要';
-    var gH = $('#glossary').previousElementSibling.previousElementSibling;   // 「詞彙表」標題
-    gH.parentNode.insertBefore(sumH, gH); gH.parentNode.insertBefore($('#claudeBox'), gH);
-    $('#claudeCostNote').textContent = '按「摘要」時，才把這場會議的原文和譯文從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；一場一小時的會議做一次摘要，Haiku 大約不到台幣 1 塊，Sonnet 大約台幣 3 到 5 塊，實際以 Anthropic Console 的帳單為準。';
-    $('#cmodel').options[0].textContent = 'Haiku 5.5（快、便宜）';
-    $('#cmodel').options[1].textContent = 'Sonnet 5.5（紀要比較完整、比較貴）';
+    Array.prototype.forEach.call(document.querySelectorAll('.sumName'), function (x) { x.textContent = '「摘要」'; });
   }
   layoutSplit();
   renderKeySaved();
