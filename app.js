@@ -2354,7 +2354,7 @@
   function hasSpk() { return sumSegs().some(function (s) { return s.sp; }); }
   function renderSpk() {
     var box = $('#spkBox'), cnt = {}, eg = {}, ids = [];
-    sumSegs().forEach(function (s) { if (!s.sp) return; if (!cnt[s.sp]) { cnt[s.sp] = 0; ids.push(s.sp); } cnt[s.sp]++; if (!eg[s.sp] || eg[s.sp].length < 12) eg[s.sp] = s.src; });
+    sumSegs().forEach(function (s) { if (!s.sp) return; if (!cnt[s.sp]) { cnt[s.sp] = 0; ids.push(s.sp); } cnt[s.sp]++; if (!eg[s.sp] || eg[s.sp].length < 12) eg[s.sp] = s.lang === 'zh' ? (s.zh || toTW(s.src, true)) : s.src; });   // v101：中文例句用繁體
     if (!ids.length) { box.hidden = true; box.innerHTML = ''; return; }
     ids.sort(function (a, b) { return (+a || 0) - (+b || 0); });
     var names = spNames();
@@ -2374,8 +2374,8 @@
   function sumSource() {
     var segs = sumSegs(), out = [], n = 0;
     for (var i = segs.length - 1; i >= 0; i--) {
-      var s = segs[i], line = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + (s.sp ? ' ' + spName(s.sp) : '') + '] ' + punctSrc(s) +
-        (s.zh && !s.err ? '\n→ ' + s.zh : '');
+      var s = segs[i], line = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + (s.sp ? ' ' + spName(s.sp) : '') + '] ' + (s.lang === 'zh' ? (s.zh || toTW(punctSrc(s), true)) : punctSrc(s)) +   // v101：中文句只送繁體一次，不送簡體原文
+        (s.zh && !s.err && s.lang !== 'zh' ? '\n→ ' + s.zh : '');
       if (n + line.length > SUM_MAX && out.length) break;
       n += line.length + 1; out.unshift(line);
     }
