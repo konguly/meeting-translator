@@ -9,7 +9,8 @@
     zh: { label: '中文', short: '中', rec: 'zh-TW' },
     mix: { label: '多語混講', short: '混', rec: '' }
   };
-  function soloLang(l) { return l === 'zh' || l === 'mix'; }   // 只能用 Soniox 的語言選項
+  function soloLang(l) { return l === 'zh' || l === 'mix'; }   // 不用 Chrome 內建翻譯的語言選項
+  function sxOnlyLang(l) { return l === 'mix'; }   // 只能用 Soniox 聽打的語言選項（v65：中文也能用 Chrome 內建聽打，Jason 12/20）
   var LS = 'mt.';
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   var HAS_TR = typeof self.Translator !== 'undefined';
@@ -537,7 +538,7 @@
   function showEmpty() {
     setTimeout(pipDirty, 0);
     srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡</div>';
-    zhPane.innerHTML = '<div class="pad"></div><div class="empty">' + (st.src === 'zh' ? '按 <span class="nw">🎤 開始</span><br>繁體中文逐字稿會出現在這裡' : '中文翻譯會出現在這裡') + '</div>';
+    zhPane.innerHTML = '<div class="pad"></div><div class="empty">' + (st.src === 'zh' ? '按 <span class="nw">🎤 開始</span><br>繁體中文逐字稿會出現在這裡' + (asrMode() === 'browser' ? '<br><small>Chrome 內建聽打不分說話者</small>' : '') : '中文翻譯會出現在這裡') + '</div>';
   }
 
   /* ---------- 斷句：看句尾才定稿 ----------
@@ -578,6 +579,7 @@
   function words(t) { return (t || '').trim().split(/\s+/).filter(Boolean).length; }
   // 太長就直接定稿。英文 65 個字（沒講完的話再多 10 個字），日文 150 字（v44：國會答辯一句常超過 100 字）
   function tooLong(lang, t) {
+    if (lang === 'zh' && !sx.on) return t.replace(/[、。？！，\s]/g, '').length >= 80;   // v65：Chrome 內建聽打的中文完全沒有標點，一行最多約 80 字
     if (lang !== 'en') return t.replace(/[、。？！\s]/g, '').length >= 150;
     var n = words(t);
     return n >= 65 && !(EN_DANGLE.test(t.trim()) && n < 75);
@@ -670,8 +672,10 @@
       if (s.long || EN_DANGLE.test(t)) return t;
       return t + (EN_Q.test(t) || EN_TAGQ.test(t) ? '?' : '.');
     }
-    if (/[。．？！?!、…]$/.test(t)) return t;
-    if (s.long || JA_TAIL.test(t) || /(き|ず|つつ|ば|たり|だり|けれど|のに|ため|ように|ところ|という|って)$/.test(t)) return t;
+    if (/[。．？！?!、…，,]$/.test(t)) return t;
+    if (s.lang === 'zh' && s.long) return t;
+    if (s.lang !== 'zh' && (s.long || JA_TAIL.test(t) || /(き|ず|つつ|ば|たり|だり|けれど|のに|ため|ように|ところ|という|って)$/.test(t))) return t;
+    if (s.lang === 'zh') return t + (/(嗎|呢|吧|嘛|是不是|對不對|好不好|要不要|有沒有|什麼|怎麼|為什麼|多少|哪裡|哪個)$/.test(t) ? '？' : '。');
     return t + (/(か|かな|かね|でしょうか)$/.test(t) ? '？' : '。');
   }
   // 中文譯文句尾沒有標點時補上（只補 Chrome 內建翻譯的定稿）
@@ -773,7 +777,7 @@
     if (!text) { removeSeg(c); return; }
     c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on || sx.on || sx.closing;
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
-    if (c.lang === 'zh') { c.zh = toTW(c.src); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
+    if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c)); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
     renderSeg(c);
     finalsQ.push(c);
     if (sxTr()) sx.tq.push(c);
@@ -1505,8 +1509,8 @@
     }
     html += '<li class="grp">聽打</li>';
     html += li(SR ? 'ok' : 'bad', (IS_IOS ? 'iPhone' : 'Chrome') + ' 內建語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome') + (SR && asrMode() === 'browser' ? NOW : ''));
-    if (SR) ['ja', 'en'].forEach(function (l) {
-      var a = asrLabel(l); html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
+    if (SR) ['ja', 'en', 'zh'].forEach(function (l) {
+      var a = asrLabel(l); if (l === 'zh') a = [a[0], a[1] + '；不分說話者']; html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
     html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
     // 翻譯
@@ -1525,7 +1529,7 @@
     $('#prepTr').hidden = !HAS_TR;
     $('#prepTr').disabled = !need;
     $('#prepTr').textContent = need ? '下載翻譯模型（日、英）' : '翻譯模型已處理';
-    var asrNeed = SR && typeof SR.install === 'function' && (st.asrLocal.ja === 'downloadable' || st.asrLocal.en === 'downloadable');
+    var asrNeed = SR && typeof SR.install === 'function' && (st.asrLocal.ja === 'downloadable' || st.asrLocal.en === 'downloadable' || st.asrLocal.zh === 'downloadable');
     $('#prepAsr').hidden = !asrNeed;
   }
   function li(cls, text) { var k = cls.split(' ')[0]; return '<li class="' + cls + '">' + (k === 'ok' ? '✓ ' : k === 'bad' ? '✗ ' : '• ') + esc(text) + '</li>'; }
@@ -1549,7 +1553,7 @@
     else if (asrMode() === 'soniox') parts.push('對方說' + L + '，按開始（Soniox 串流辨識' + (sxKey() ? '' : '，還沒填金鑰') + (sx.sec ? '；' + sxCost() : '') + '）');
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
     else parts.push('對方說' + L + '，按開始');
-    if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯');
+    if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯' + (asrMode() === 'browser' ? '，不分說話者' : ''));
     else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯' + (sx.trChars ? '（約 ' + money(sxTrUsd()) + '）' : ''));
     else if (engine() === 'claude') parts.push('翻譯：Claude 雲端翻譯（' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '，' + claudeCost() : '') : '，還沒填金鑰') + '）');
     else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]) + (cu.calls ? '（Claude 雲端翻譯已花約 ' + money(cu.usd) + '）' : ''));
@@ -1577,7 +1581,8 @@
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
     if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
     if (HAS_TR && fromUser && engine() === 'chrome' && lang === 'mix') { getTranslator('ja'); getTranslator('en'); }
-    if (soloLang(lang) && asrMode() !== 'soniox') {   // 中文、混講要靠 Soniox
+    if (lang === 'zh' && asrMode() === 'browser' && fromUser && changed) toast('Chrome 內建聽打不分說話者，要分人請改用 Soniox 串流辨識');
+    if (sxOnlyLang(lang) && asrMode() !== 'soniox') {   // 混講要靠 Soniox
       if (fromUser) toast(LANGS[lang].label + '要用 Soniox 串流辨識，聽打一起換過去');
       setAsr('soniox'); updateStatus(); return;
     }
@@ -1650,7 +1655,7 @@
 
   function openSetup() {
     $('#setup').hidden = false;
-    Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en')]).then(renderChecks);
+    Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en'), checkAsrLocal('zh')]).then(renderChecks);
     renderChecks();
   }
   $('#setupBtn').addEventListener('click', openSetup);
@@ -1662,7 +1667,7 @@
   });
   $('#prepAsr').addEventListener('click', function () {
     if (!SR || typeof SR.install !== 'function') return;
-    ['ja', 'en'].forEach(function (l) {
+    ['ja', 'en', 'zh'].forEach(function (l) {
       if (st.asrLocal[l] !== 'downloadable') return;
       st.asrLocal[l] = 'downloading'; renderChecks();
       Promise.resolve(SR.install({ langs: [LANGS[l].rec], processLocally: true })).then(function (ok) {
@@ -1750,7 +1755,7 @@
   // 切換聽打方式；正在聽的話，直接換過去繼續聽
   function setAsr(m) {
     if (m === asrMode()) { renderAsr(); return; }
-    if (m === 'browser' && soloLang(st.src)) { toast('Chrome 內建辨識沒有' + LANGS[st.src].label + '，語言改回日文'); setSrc('ja'); }
+    if (m === 'browser' && sxOnlyLang(st.src)) { toast('Chrome 內建辨識沒有' + LANGS[st.src].label + '，語言改回日文'); setSrc('ja'); }
     var was = st.running, old = st.rec, fromCloud = cl.on || sx.on;
     if (was) stopAll();
     if (old) { try { old.abort(); } catch (e) {} }
@@ -1776,6 +1781,7 @@
   function renderAsr() {
     var m = asrMode();
     $('#asrBtn').textContent = asrBtnLabel(m);
+    if (zhPane.querySelector('.empty')) showEmpty();   // 中文空白說明要不要寫「不分說話者」
     Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) { r.checked = r.value === m; });
     $('#openaiBox').hidden = m !== 'openai';
     $('#sonioxBox').hidden = m !== 'soniox';
@@ -2051,7 +2057,7 @@
   renderAsr();
   setSrc(st.src);
   restore();
-  Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en')]).then(function () {
+  Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en'), checkAsrLocal('zh')]).then(function () {
     renderChecks(); updateStatus();
     if (engine() === 'chrome' && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable')) {
       banner('第一次使用要先下載翻譯模型（幾 GB，只要下載一次）。請按下方「設定與檢查」→「下載翻譯模型」，或直接按「🎤 開始」也會開始下載。');
