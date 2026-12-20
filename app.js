@@ -679,13 +679,26 @@
   // v70：不用勾選，下載過就一直自動啟用（Jason：下載一次按鈕就消失，不用開關、不用刪除）
   function pcOn() { return !IS_IOS; }
   function pcActive() { return pcOn() && pc.state === 'ready' && asrMode() === 'browser'; }
+  // v74：檢查模型在不在快取，順便清掉重複的副本、算佔用大小
   function pcCheckCached() {
     if (IS_IOS || !self.caches || !caches.open) return Promise.resolve(false);
-    return caches.open('transformers-cache').then(function (c) { return c.keys(); }).then(function (keys) {
-      pc.cached = keys.some(function (r) { return r.url.indexOf(PC_MODEL) >= 0 && /\.onnx/.test(r.url); });
-      return pc.cached;
+    return caches.open('transformers-cache').then(function (c) {
+      return c.keys().then(function (keys) {
+        var seen = {}, dels = [], mine = [];
+        keys.forEach(function (r) {
+          var base = r.url.split('?')[0];
+          if (r.url.indexOf(PC_MODEL) < 0 || seen[base]) { dels.push(c.delete(r)); return; }   // 別的模型或同一個檔的第二份
+          seen[base] = 1; mine.push(r);
+        });
+        pc.cached = mine.some(function (r) { return /\.onnx/.test(r.url); });
+        return Promise.all(dels).then(function () {
+          return Promise.all(mine.map(function (r) { return c.match(r).then(function (res) { return res ? +(res.headers.get('content-length') || 0) : 0; }); }));
+        }).then(function (sizes) { pc.bytes = sizes.reduce(function (a, b) { return a + b; }, 0); return pc.cached; });
+      });
     }).catch(function () { return false; });
   }
+  function pcSize() { return pc.bytes ? '，佔 ' + Math.round(pc.bytes / 1048576) + ' MB' : ''; }
+
   function pcLoad() {
     if (pc.state === 'loading' || pc.state === 'ready') return;
     pc.state = 'loading'; pc.pct = 0; pc.err = ''; renderPunct();
@@ -698,7 +711,7 @@
       pc.tagger = t; pc.state = 'ready'; pc.cached = true; store('punctDl', '1');
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // 請瀏覽器不要自己清掉模型
       return t('hello', { ignore_labels: [] });   // 先跑一次，第一句才不會慢
-    }).then(function () { renderPunct(); renderChecks(); updateStatus(); })
+    }).then(function () { return pcCheckCached(); }).then(function () { renderPunct(); renderChecks(); updateStatus(); })
       .catch(function (e) { pc.state = 'error'; pc.tagger = null; pc.err = String(e && e.message || e).slice(0, 120); renderPunct(); renderChecks(); });
   }
 
@@ -1757,7 +1770,7 @@
       var a = asrLabel(l); a = [a[0], a[1] + '；不分說話者'];   // v68：Chrome 內建三種語言都不分說話者
       html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
-    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? '已開啟' : pc.state === 'loading' ? (pc.cached ? '載入中' : '下載中 ' + pc.pct + '%') : pc.state === 'error' ? '載不起來，用停頓斷句' : pc.state === 'checking' ? '檢查中' : '還沒下載（按下面的「下載補標點小模型」）'));
+    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? '已開啟' + pcSize() : pc.state === 'loading' ? (pc.cached ? '載入中' : '下載中 ' + pc.pct + '%') : pc.state === 'error' ? '載不起來，用停頓斷句' : pc.state === 'checking' ? '檢查中' : '還沒下載（按下面的「下載補標點小模型」）'));
     html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
     // 翻譯
     html += '<li class="grp">翻譯</li>';
