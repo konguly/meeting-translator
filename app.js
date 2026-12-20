@@ -733,6 +733,7 @@
     // 雲端：上一段結尾是接在沒講完的字後面的假句號（例如「know what.」），接下一段時把這個句號拿掉
     if (meta.cloud && c.base && c.lang === 'en' && /\.$/.test(c.base) && PUNCT_DANGLE.en.test(c.base.trim()) && /^[a-z]/.test(text)) c.base = c.base.replace(/\.$/, '');
     if (!meta.cloud && c.lang === 'en' && c.base) text = lowerJoin(text);
+    if (meta.sp) { c.spc = c.spc || {}; c.spc[meta.sp] = (c.spc[meta.sp] || 0) + text.length; }
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
     updCur();
@@ -760,6 +761,7 @@
     var text = joinTx(c.lang, c.base, c.live).trim();
     if (!text) { removeSeg(c); return; }
     c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on || sx.on || sx.closing;
+    if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
     renderSeg(c);
     finalsQ.push(c);
     if (sxTr()) sx.tq.push(c);
@@ -780,7 +782,7 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       var data = st.segs.filter(function (s) { return s.final; }).slice(-1500).map(function (s) {
-        return { t: s.t, l: s.lang, s: s.src, z: s.zh || '' };
+        var o = { t: s.t, l: s.lang, s: s.src, z: s.zh || '' }; if (s.sp) o.p = s.sp; return o;
       });
       store('log', data);
     }, 400);
@@ -790,7 +792,7 @@
     try { data = JSON.parse(load('log', '[]')) || []; } catch (e) {}
     if (!data.length) { showEmpty(); return; }
     data.forEach(function (d) {
-      var s = newSeg(d.l); s.t = d.t; s.src = d.s; s.zh = d.z; s.zhFor = d.s; s.final = true; s.done = true;
+      var s = newSeg(d.l); s.t = d.t; s.src = d.s; s.zh = d.z; s.zhFor = d.s; s.final = true; s.done = true; if (d.p) s.sp = String(d.p);
       renderSeg(s);
     });
     scrollEnd();
@@ -1147,7 +1149,7 @@
     var AC = window.AudioContext || window.webkitAudioContext;
     var ctx = (cl.preCtx && cl.preCtx.state !== 'closed') ? cl.preCtx : new AC();
     cl.preCtx = null;
-    sx.ctx = ctx; sx.on = true; sx.lang = st.src; sx.fin = ''; sx.nf = ''; sx.pend = []; sx.tries = 0;
+    sx.ctx = ctx; sx.on = true; sx.lang = st.src; sx.fin = ''; sx.nf = ''; sx.pend = []; sx.tries = 0; sx.spRuns = [];
     sx.quietMs = 0; sx.hinted = false; sx.frames = 0;
     if (ctx.state === 'suspended') ctx.resume();
     sxConnect();
@@ -1177,6 +1179,8 @@
   function sxConfig(lang, key) {
     var cfg = { model: SX_MODEL, audio_format: 'pcm_s16le', sample_rate: CR, num_channels: 1,
                 language_hints: [lang], enable_endpoint_detection: true };
+    // v60：分出說話者（每個字標第幾位），給會後摘要用；Soniox 不接受時改成不分（sx.noDiar）
+    if (!sx.noDiar) cfg.enable_speaker_diarization = true;
     if (sx.auth === 'msg') cfg.api_key = key;   // 舊的做法：金鑰放在第一個訊息（2027/1/15 以後 Soniox 不收）
     var terms = gloss.map(function (g) { return g.from; }).filter(function (t, i, a) { return t && a.indexOf(t) === i; }).slice(0, 100);
     if (terms.length) cfg.context = { terms: terms };
@@ -1228,6 +1232,7 @@
   function sxError(j, ws) {
     var c = j.error_code, m;
     if (c === 400 && /no audio/i.test(j.error_message || '')) { ws._fatal = true; sx.ws = null; try { ws.close(); } catch (e) {} if (sx.closing) sxDone(); else if (sx.on && st.running) sxRetry('Soniox 沒收到聲音'); return; }   // 剛開始就按停止
+    if (c === 400 && !sx.noDiar && /diari[sz]|speaker/i.test(j.error_message || '')) { sx.noDiar = true; ws._fatal = true; sx.ws = null; try { ws.close(); } catch (e) {} if (sx.on && st.running) sxRetry('Soniox 這個設定不能分說話者，改成不分'); return; }
     if (c === 401 || c === 403) m = 'Soniox 金鑰不對或沒有即時辨識的權限，請到「' + SET + '」更換';
     else if (c === 402) m = 'Soniox 帳戶額度或預算用完了，請到 Soniox Console 儲值';
     else if (c === 429) m = 'Soniox 同時連線太多或送太快（429）';
@@ -1236,6 +1241,22 @@
     // 408 太久沒聲音、413 一次連線到上限、500／503：重新連
     ws._fatal = true; sx.ws = null; try { ws.close(); } catch (e) {}
     if (sx.on && st.running) sxRetry('Soniox ' + (c === 413 ? '一次連線的時間到了' : '出了點問題（' + c + '）'));
+  }
+  // 說話者：sx.fin 裡每一段字是誰講的（[字數, 說話者]），切出去時取講最多的那位
+  function spPush(n, sp) {
+    if (!n) return; sx.spRuns = sx.spRuns || [];
+    var last = sx.spRuns[sx.spRuns.length - 1], v = sp == null ? '' : String(sp);
+    if (last && last[1] === v) last[0] += n; else sx.spRuns.push([n, v]);
+  }
+  function spTake(n) {
+    var cnt = {}, best = '', runs = sx.spRuns || [];
+    while (n > 0 && runs.length) {
+      var r = runs[0], k = Math.min(n, r[0]);
+      if (r[1]) cnt[r[1]] = (cnt[r[1]] || 0) + k;
+      r[0] -= k; n -= k; if (!r[0]) runs.shift();
+    }
+    for (var key in cnt) if (!best || cnt[key] > cnt[best]) best = key;
+    return best;
   }
   function sxTokens(tokens) {
     if (!tokens.length) return;
@@ -1248,7 +1269,7 @@
         if (t.is_final) { trFin += x; sx.chars += x.length; } else tnf += x;
         continue;
       }
-      if (t.is_final) { sx.fin += x; sx.chars += x.length; } else nf += x;
+      if (t.is_final) { sx.fin += x; sx.chars += x.length; spPush(x.length, t.speaker); } else nf += x;
     }
     sx.nf = nf; sx.tries = 0;
     if (nf || sx.fin || end) touch();
@@ -1299,14 +1320,14 @@
   function sxFlush(end, withNf) {
     var lang = sx.lang;
     if (end) {
-      var all = (sx.fin + (withNf ? sx.nf : '')).trim();
+      var all = (sx.fin + (withNf ? sx.nf : '')).trim(), sp0 = spTake(sx.fin.length);
       sx.fin = ''; if (withNf) sx.nf = '';
-      if (all) addPiece(all, lang, { cloud: true, sx: true });
+      if (all) addPiece(all, lang, { cloud: true, sx: true, sp: sp0 });
       if (st.cur && (st.cur.base || '').trim()) { st.cur.live = ''; finalizeCur(); }
     } else {
       var cut = lastInnerEnd(lang, (st.cur && st.cur.base) || '', sx.fin);
-      if (cut > 0) { var head = sx.fin.slice(0, cut).trim(); sx.fin = sx.fin.slice(cut); if (head) addPiece(head, lang, { cloud: true, sx: true }); }
-      else if (tooLong(lang, sx.fin.trim())) { var whole = sx.fin.trim(); sx.fin = ''; addPiece(whole, lang, { cloud: true, sx: true }); }   // 一直講沒有句號：太長就先切
+      if (cut > 0) { var head = sx.fin.slice(0, cut).trim(), sp1 = spTake(cut); sx.fin = sx.fin.slice(cut); if (head) addPiece(head, lang, { cloud: true, sx: true, sp: sp1 }); }
+      else if (tooLong(lang, sx.fin.trim())) { var whole = sx.fin.trim(), sp2 = spTake(sx.fin.length); sx.fin = ''; addPiece(whole, lang, { cloud: true, sx: true, sp: sp2 }); }   // 一直講沒有句號：太長就先切
     }
     setInterim((sx.fin + sx.nf).trim());
   }
@@ -1570,7 +1591,7 @@
     }
     clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
     st.segs = []; st.cur = null; finalsQ = []; lastPiece = { text: '', at: 0 };
-    store('log', []); showEmpty(); toast('已清除');
+    store('log', []); store('spk', '{}'); showEmpty(); toast('已清除');
   });
 
   function openSetup() {
@@ -1801,10 +1822,30 @@
   /* ---------- 會後摘要（v57）：最近的原文和譯文交給 Claude 產生會議紀要，可複製、下載 ---------- */
   var sum = { text: '', busy: false, usd: 0, at: 0 };
   var SUM_MAX = 60000;   // 最多送最近約 6 萬字（一兩個小時的會議）
+  // v60：說話者（Soniox 串流辨識分出來的「1」「2」…），名字可以在摘要視窗裡改，存在這台裝置
+  function spNames() { try { return JSON.parse(load('spk', '{}')) || {}; } catch (e) { return {}; } }
+  function spName(id) { var n = spNames()[id]; return n && n.trim() ? n.trim() : '說話者 ' + id; }
+  function sumSegs() { return st.segs.filter(function (s) { return s.final && s.src && !s.noAsr; }); }
+  function hasSpk() { return sumSegs().some(function (s) { return s.sp; }); }
+  function renderSpk() {
+    var box = $('#spkBox'), cnt = {}, eg = {}, ids = [];
+    sumSegs().forEach(function (s) { if (!s.sp) return; if (!cnt[s.sp]) { cnt[s.sp] = 0; ids.push(s.sp); } cnt[s.sp]++; if (!eg[s.sp] || eg[s.sp].length < 12) eg[s.sp] = s.src; });
+    if (!ids.length) { box.hidden = true; box.innerHTML = ''; return; }
+    ids.sort(function (a, b) { return (+a || 0) - (+b || 0); });
+    var names = spNames();
+    box.innerHTML = '<div class="note">Soniox 分出 ' + ids.length + ' 位說話者，可以填上名字（例如「田中」「我們」），摘要會用這些名字：</div>' +
+      ids.map(function (id) {
+        return '<div class="row"><span>說話者 ' + esc(id) + '</span><input data-sp="' + esc(id) + '" placeholder="名字" value="' + esc(names[id] || '') + '"><span class="eg">' + cnt[id] + ' 句，例如「' + esc(eg[id].slice(0, 40)) + '」</span></div>';
+      }).join('');
+    box.hidden = false;
+    Array.prototype.forEach.call(box.querySelectorAll('input'), function (inp) {
+      inp.addEventListener('input', function () { var m = spNames(); m[inp.getAttribute('data-sp')] = inp.value; store('spk', JSON.stringify(m)); });
+    });
+  }
   function sumSource() {
-    var segs = st.segs.filter(function (s) { return s.final && s.src && !s.noAsr; }), out = [], n = 0;
+    var segs = sumSegs(), out = [], n = 0;
     for (var i = segs.length - 1; i >= 0; i--) {
-      var s = segs[i], line = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + '] ' + punctSrc(s) +
+      var s = segs[i], line = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + (s.sp ? ' ' + spName(s.sp) : '') + '] ' + punctSrc(s) +
         (s.zh && !s.err ? '\n→ ' + s.zh : '');
       if (n + line.length > SUM_MAX && out.length) break;
       n += line.length + 1; out.unshift(line);
@@ -1818,6 +1859,7 @@
       '1. 逐字稿來自語音辨識和即時翻譯，可能有錯字、漏字、斷句不對。以原文為準，譯文只當參考；看得出原意的就照原意寫，看不出來的寫「（不確定）」。\n' +
       '2. 只寫逐字稿裡有的內容，不要補充或猜測。人名、公司名、數字、日期、金額照原文寫，不要改。\n' +
       '3. 用純文字，不要用 Markdown 的 #、**、表格。標題用【】，條列用「・」。\n' +
+      (hasSpk() ? '每一行方括號裡的「說話者 N」或名字，是語音自動分出來的說話的人，偶爾會分錯；整理時寫出是誰說的、誰要做什麼，用方括號裡的名字，不要自己編名字。\n' : '') +
       '4. 依序寫這幾段（沒有內容的段落寫「無」）：\n' +
       '【會議摘要】三到五句話說明這場會議談了什麼、結論是什麼。\n' +
       '【討論重點】依主題條列。\n' +
@@ -1827,6 +1869,7 @@
       (gloss.length ? '5. 這些詞照這樣寫：\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n') : '');
   }
   function sumShow(note) {
+    if ($('#sumBox').hidden) renderSpk();
     $('#sumBox').hidden = false;
     $('#sumText').textContent = sum.text || '';
     $('#sumNote').textContent = note || '';

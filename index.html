@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=59">
+<link rel="stylesheet" href="app.css?v=60">
 </head>
 <body>
 <header id="top">
@@ -73,7 +73,7 @@
       <p class="note">還沒有金鑰：打開 OpenAI 的 <a href="https://platform.openai.com/" target="_blank" rel="noopener">API Platform</a> 網站，註冊並儲值後，建立一把 API 金鑰，複製後貼到上面，再按「測試金鑰」。</p>
       <p class="note">用的是 OpenAI 的 gpt-transcribe 模型，官方價格每分鐘聲音 0.0045 美元（一小時約 0.27 美元，約台幣 9 塊），只算送出去的聲音，安靜沒講話的時間不送。翻譯的 Claude 費用另外算。實際以 OpenAI 的帳單為準。</p>
     </div>
-    <label class="eng"><input type="radio" name="asr" value="soniox"> <b>Soniox 串流辨識</b> <span class="note">聲音一直送到 Soniox，邊講邊出字，有標點；一句話什麼時候講完由 Soniox 判斷，再翻成中文。要付費。</span></label>
+    <label class="eng"><input type="radio" name="asr" value="soniox"> <b>Soniox 串流辨識</b> <span class="note">聲音一直送到 Soniox，邊講邊出字，有標點；一句話什麼時候講完由 Soniox 判斷，再翻成中文。也會分出不同的說話者，給會後摘要用。要付費。</span></label>
     <div id="sonioxBox" class="claudeBox" hidden>
       <p class="note"><b>每個人用自己的 Soniox API 金鑰。</b>和其他金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
       <label class="fld">你的 Soniox API 金鑰
@@ -117,6 +117,7 @@
   <div class="panel">
     <div class="phead"><b>會後摘要</b><button type="button" id="sumClose" class="x" aria-label="關閉">✕</button></div>
     <p id="sumNote" class="note"></p>
+    <div id="spkBox" class="spkBox" hidden></div>
     <div id="sumText" class="sumText"></div>
     <p class="btns"><button type="button" id="sumCopy" class="primary">複製摘要</button><button type="button" id="sumDl">下載摘要</button><button type="button" id="sumAgain">重新產生</button></p>
     <p class="btns"><button type="button" id="sumForClaude">複製給 Claude</button></p>
@@ -135,6 +136,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=59"></script>
+<script src="app.js?v=60"></script>
 </body>
 </html>

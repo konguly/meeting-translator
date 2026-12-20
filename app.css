@@ -130,3 +130,6 @@ button[hidden]{display:none!important}
 .ios-only{display:none}.ios .ios-only{display:block}
 /* 會後摘要 */
 .sumText{white-space:pre-wrap;font-size:15px;line-height:1.75;max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;background:var(--bg)}
+
+/* v60：會後摘要的說話者名字 */
+.spkBox{margin:6px 0 8px;font-size:14px}.spkBox .row{display:flex;align-items:center;gap:8px;margin:4px 0}.spkBox input{width:9em;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text)}.spkBox .eg{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
