@@ -835,7 +835,8 @@
     if (!c || !(c.live || '').trim() || !/^(ja|en|zh)$/.test(c.lang) || IS_IOS) return;
     var all = joinTx(c.lang, c.base, c.live).trim();
     var size = c.lang === 'en' ? words(all) : all.replace(/\s/g, '').length;
-    if (pcActive() && !pc.busy && size - (c.lcSize || 0) >= (c.lang === 'en' ? 8 : 20)) { c.lcSize = size; pcLive(c, all); return; }
+    // v81：模擬（真的模型＋英日中逐字稿）調出來的：英文每多 2 個字、中文每 6 字、日文每 10 字就找一次句號
+    if (pcActive() && !pc.busy && size - (c.lcSize || 0) >= ({ en: 2, zh: 6, ja: 10 })[c.lang]) { c.lcSize = size; pcLive(c, all); return; }
     // 上限：模型沒開、或一直沒找到句號（模型開著時多給一點空間）
     var cap = c.lang === 'en' ? 65 : c.lang === 'zh' ? 80 : 150;
     if (pcActive()) cap = Math.round(cap * 1.3);
@@ -850,7 +851,7 @@
       res.ins.filter(pcIsEnd).forEach(function (m) {
         if (m.pos >= all.length) return;
         var before = all.slice(last, m.pos).trim(), rest = all.slice(m.pos).trim();
-        var ok = lang === 'en' ? words(before) >= 3 && words(rest) >= 3 && !EN_DANGLE.test(before) : before.replace(/\s/g, '').length >= 4 && rest.replace(/\s/g, '').length >= 6;
+        var ok = lang === 'en' ? words(before) >= 3 && words(rest) >= 2 && !EN_DANGLE.test(before) : before.replace(/\s/g, '').length >= 4 && rest.replace(/\s/g, '').length >= 3;   // v81：句號後面留 2 個字（中日 3 字）就切
         if (ok) { cuts.push(m.pos); last = m.pos; }
       });
       if (!cuts.length) return;
