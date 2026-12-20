@@ -1078,7 +1078,7 @@
       // v70：Chrome 有時對已經下載過的語言也回報「可下載」。這台裝置記得下載過的，就直接再裝一次
       // （已經裝好時 Chrome 不會真的下載，也不用按按鈕）；下載過但失敗的語言不再顯示下載按鈕。
       var mem = asrMem();
-      if (a === 'downloadable' && mem[lang] === 0) a = 'unavailable';
+      if (mem[lang] === 0 && a !== 'unavailable') a = 'unavailable';   // v79：這台電腦試過不能用（下載失敗或卡住沒出字）
       if (a === 'downloadable' && mem[lang] === 1 && typeof SR.install === 'function') {
         // v78：在背景重新接上，不要擋住開始（Chrome 會故意等幾秒，以前按開始要等 10 秒才出字）
         if (!st.asrInstalling) st.asrInstalling = {};
@@ -1103,7 +1103,7 @@
   function asrMemSet(lang, v) { var m = asrMem(); if (v === null) delete m[lang]; else m[lang] = v; store('asrInst', JSON.stringify(m)); }
 
   // 本機辨識在這頁不能用：這個語言改用 Google 雲端辨識，直到重新整理
-  function localFail(lang) { st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
+  function localFail(lang) { asrMemSet(lang, 0); st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
   function startRec() {
     var lang = st.src;
     var r = new SR();
@@ -1187,13 +1187,13 @@
       if (st.rec !== r || !st.running || r._audio || r._gotResult || r._ended) return;
       st.hangs = (st.hangs || 0) + 1;
       if (st.hangs > 4) { stopAll('內建語音辨識沒有開始收音，請按「開始」再試一次。'); return; }
-      if (r._local && st.hangs >= 2) localFail(lang);
+      if (r._local) localFail(lang);   // v79：本機辨識卡住一次就改用 Google 雲端
       setStatus('正在重新接上內建語音辨識…');
       r._retry = true;
       try { r.abort(); } catch (e) {}
       // 有些情況 abort 也不會結束：1 秒後直接換一個新的
       setTimeout(function () { if (st.running && st.rec === r) { st.rec = null; startRec(); } }, 1000);
-    }, 4000);
+    }, r._local ? 3000 : 4000);
     updateStatus();
   }
 
@@ -1794,7 +1794,7 @@
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
     if (a === 'downloading') return ['mid', 'Google 雲端（本機辨識準備中）'];
-    if (a === 'unavailable' && !IS_IOS) return ['mid', 'Google 雲端（這台電腦的 Chrome 沒有本機辨識）'];
+    if (a === 'unavailable' && !IS_IOS) return ['mid', 'Google 雲端（這台電腦的本機辨識不能用）'];
     if (a === 'failed') return ['mid', 'Google 雲端（本機辨識這次不能用，重新整理後再試）'];
     if (IS_IOS) return ['ok', 'iPhone 內建語音辨識，需要網路；停頓時會自己停，網頁會自動接上'];
     return ['mid', 'Chrome 內建，透過 Google 雲端辨識（需要網路）'];
