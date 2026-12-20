@@ -2405,7 +2405,8 @@
     $('#sumCopy').disabled = $('#sumDl').disabled = !sum.text || sum.busy;
     $('#sumCopy').hidden = $('#sumDl').hidden = !sum.text && !sum.busy;
     $('#sumAgain').disabled = sum.busy;
-    $('#sumAgain').textContent = sum.text ? '重新產生' : '用 Claude 產生';
+    // v99：第一次按「會後摘要」就直接產生，不用再按一次，所以沒有摘要時不顯示這顆（Jason 12/20）
+    $('#sumAgain').textContent = '重新產生'; $('#sumAgain').hidden = !sum.text || sum.busy;
   }
   function runSummary() {
     if (sum.busy) { sumShow($('#sumNote').textContent); return; }
