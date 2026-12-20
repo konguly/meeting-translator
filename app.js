@@ -667,6 +667,145 @@
   // v49：Chrome 英文每段開頭都是大寫（「Somewhere Right now A sea turtle Is dying」），接在句中時常見的字改回小寫
   var EN_COMMON = /^(a|an|the|is|are|was|were|be|it|it's|its|right|now|and|but|or|so|then|there|this|that|these|those|to|of|in|on|at|for|with|from|by|as|just|very|really|also|we|we're|you|you're|they|they're|he|she|our|your|their|my|his|her|what|when|where|why|how|who|which|do|does|did|can|could|would|should|will|have|has|had|not|no|yes|some|all|one|more|most|here|today|because|if|than|into|about|like|been|being|me|us|them|him|every|each|any|many|much|other|another|new|good|great|well|still|even|only|over|after|before|through|while|again)$/;
   function lowerJoin(text) { return text.replace(/^([A-Z][a-z']*)/, function (w) { return EN_COMMON.test(w.toLowerCase()) ? w.toLowerCase() : w; }); }
+
+  /* ---------- v67：Chrome 內建聽打的補標點小模型（Horizon-Labs/multilingual-punctuation-truecase-small，Apache-2.0） ----------
+     Chrome 內建聽打沒有標點，好幾句常擠在同一行。開啟後在這台電腦上用小模型補句號、問號、逗號，
+     一行裡有好幾句時切開。模型第一次從 Hugging Face 下載約 268 MB（transformers.js 存在瀏覽器的 Cache API），
+     之後從快取載入。只在電腦版、Chrome 內建聽打、日文／英文／中文時用；沒載好就照舊用停頓斷句。 */
+  var PC_MODEL = 'Horizon-Labs/multilingual-punctuation-truecase-small';
+  var PC_LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+  var PC_MB = 268;
+  var pc = { state: 'off', tagger: null, pct: 0, busy: false, again: null, ms: [], cached: false, err: '' };
+  function pcOn() { return !IS_IOS && load('punct', '0') === '1'; }
+  function pcActive() { return pcOn() && pc.state === 'ready' && asrMode() === 'browser'; }
+  function pcCheckCached() {
+    if (IS_IOS || !self.caches || !caches.open) return Promise.resolve(false);
+    return caches.open('transformers-cache').then(function (c) { return c.keys(); }).then(function (keys) {
+      pc.cached = keys.some(function (r) { return r.url.indexOf(PC_MODEL) >= 0 && /model_quantized\.onnx/.test(r.url); });
+      return pc.cached;
+    }).catch(function () { return false; });
+  }
+  function pcLoad() {
+    if (pc.state === 'loading' || pc.state === 'ready') return;
+    pc.state = 'loading'; pc.pct = 0; pc.err = ''; renderPunct();
+    (self.__mtPcLib ? Promise.resolve(self.__mtPcLib) : import(PC_LIB)).then(function (m) {   // __mtPcLib：測試用
+      m.env.allowLocalModels = false;
+      return m.pipeline('token-classification', PC_MODEL, { dtype: 'q8', device: 'wasm', progress_callback: function (p) {
+        if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); } }
+      } });
+    }).then(function (t) {
+      pc.tagger = t; pc.state = 'ready'; pc.cached = true;
+      return t('hello', { ignore_labels: [] });   // 先跑一次，第一句才不會慢
+    }).then(function () { renderPunct(); renderChecks(); updateStatus(); })
+      .catch(function (e) { pc.state = 'error'; pc.tagger = null; pc.err = String(e && e.message || e).slice(0, 120); renderPunct(); renderChecks(); });
+  }
+  function pcDelete() {
+    pc.tagger = null; pc.state = 'off'; pc.cached = false; store('punct', '0');
+    var done = function () { renderPunct(); renderChecks(); toast('補標點模型已刪除'); };
+    if (!self.caches) { done(); return; }
+    caches.open('transformers-cache').then(function (c) {
+      return c.keys().then(function (keys) { return Promise.all(keys.filter(function (r) { return r.url.indexOf(PC_MODEL) >= 0; }).map(function (r) { return c.delete(r); })); });
+    }).catch(function () {}).then(done);
+  }
+  var PC_CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
+  // 跑模型：回傳要插入的標點（原文位置）和英文要改大寫的字
+  function pcPunct(text) {
+    var lower = text.toLowerCase(); if (lower.length !== text.length) lower = text;
+    var t0 = performance.now();
+    return pc.tagger(lower, { ignore_labels: [] }).then(function (toks) {
+      pc.ms.push(performance.now() - t0); if (pc.ms.length > 30) pc.ms.shift();
+      var pos = 0, ins = [], cas = [], wStart = 0;
+      toks.forEach(function (t) {
+        var raw = t.word || '', w = raw.replace(/^[▁Ġ\s]+/, '').trim();
+        if (!w) return;
+        var i = lower.indexOf(w, pos); if (i < 0) return;
+        if (i > pos || /^[▁Ġ\s]/.test(raw) || i === 0 || PC_CJK.test(w.charAt(0))) wStart = i;
+        var end = i + w.length; pos = end;
+        if (/[a-z0-9']/i.test(lower.charAt(end)) && /[a-z0-9']/i.test(lower.charAt(end - 1))) return;   // 英文字還沒結束
+        var lab = String(t.entity || '').split('|'), mark = lab[0], kind = lab[1] || '';
+        if (mark && mark !== '0' && mark !== '-') ins.push({ pos: end, mark: mark });
+        if (kind === 'Cap' || kind === 'UPPER') cas.push({ start: wStart, end: end, kind: kind });
+      });
+      return { ins: ins, cas: cas };
+    });
+  }
+  function pcMark(mark, prev, lang) {
+    if (!PC_CJK.test(prev)) return mark;
+    if (mark === ',') return lang === 'ja' ? '、' : '，';
+    return { '.': '。', '?': '？', ':': '：' }[mark] || mark;
+  }
+  // 原文 [from, to) 加上標點和大小寫；包含落在 to 的標點
+  function pcText(raw, res, lang, from, to) {
+    var out = '', at = from, ch = raw.split('');
+    if (lang === 'en') res.cas.forEach(function (c) {
+      if (c.start < from || c.end > to) return;
+      for (var k = c.start; k < c.end; k++) if (c.kind === 'UPPER' || k === c.start) ch[k] = ch[k].toUpperCase();
+    });
+    res.ins.forEach(function (m) {
+      if (m.pos <= from || m.pos > to) return;
+      if (/[.?!。？！、，,:：]/.test(raw.charAt(m.pos)) || /[.?!。？！、，,]/.test(raw.charAt(m.pos - 1))) return;   // 已經有標點
+      out += ch.slice(at, m.pos).join('') + pcMark(m.mark, raw.charAt(m.pos - 1), lang); at = m.pos;
+    });
+    return (out + ch.slice(at, to).join('')).trim();
+  }
+  function pcIsEnd(m) { return m.mark === '.' || m.mark === '?'; }
+  // 這一句的確定字變了：背景跑模型；回來時這一句沒再變，就把裡面的完整句子切出去定稿
+  function pcCheck(c) {
+    if (!pcActive() || !c || !/^(ja|en|zh)$/.test(c.lang) || !c.base) return;
+    if (pc.busy) { pc.again = c; return; }
+    pc.busy = true;
+    var base = c.base, lang = c.lang;
+    pcPunct(base).then(function (res) {
+      pc.busy = false;
+      if (st.cur === c && c.base === base) pcApply(c, base, res, lang);
+    }, function () { pc.busy = false; }).then(function () {
+      var a = pc.again; pc.again = null;
+      if (a && st.cur === a) pcCheck(a);
+    });
+  }
+  function pcApply(c, base, res, lang) {
+    var cuts = [], last = 0;
+    res.ins.filter(pcIsEnd).forEach(function (m) {
+      if (m.pos >= base.length) return;
+      var before = base.slice(last, m.pos).trim(), rest = base.slice(m.pos).trim();
+      var enough = lang === 'en' ? words(before) >= 3 && words(rest) >= 2 && !EN_DANGLE.test(before) : before.replace(/\s/g, '').length >= 4 && rest.replace(/\s/g, '').length >= 3;
+      if (enough) { cuts.push(m.pos); last = m.pos; }
+    });
+    c.pcOut = { base: base, text: pcText(base, res, lang, 0, base.length) };
+    var fin = c.pcFin; c.pcFin = '';
+    if (!cuts.length) {
+      if (fin && !(c.live || '').trim()) { if (fin === 'long') c.long = true; finalizeCur(); }
+      return;
+    }
+    var live = c.live, from = 0;
+    c.live = '';
+    cuts.forEach(function (p) {
+      var cur = curSeg(lang);
+      cur.base = pcText(base, res, lang, from, p); cur.live = ''; cur.pcd = true; cur.pcOut = null;
+      updCur(); finalizeCur(); from = p;
+    });
+    var r = curSeg(lang);
+    if (fin && !(live || '').trim()) {   // 這一段本來就要定稿：剩下的也定稿
+      r.base = pcText(base, res, lang, from, base.length); r.live = ''; r.pcd = true; if (fin === 'long') r.long = true;
+      updCur(); finalizeCur(); return;
+    }
+    r.base = base.slice(from).trim(); r.live = live || '';
+    updCur();
+    pcCheck(st.cur);
+  }
+  function renderPunct() {
+    var box = $('#punctBox'); if (!box) return;
+    var on = pcOn(), msg = '';
+    $('#punctOn').checked = on;
+    if (pc.state === 'loading') msg = pc.cached ? '載入中…' : '下載中 ' + pc.pct + '%（約 ' + PC_MB + ' MB，只要下載一次）';
+    else if (pc.state === 'ready') msg = on ? '已開啟' + (pc.ms.length ? '，每次約 ' + Math.round(pc.ms.reduce(function (a, b) { return a + b; }, 0) / pc.ms.length) + ' 毫秒' : '') : '模型已下載，現在沒開';
+    else if (pc.state === 'error') msg = '模型載不起來（' + pc.err + '），先用停頓斷句';
+    else if (on && !pc.cached) msg = '要先下載模型（約 ' + PC_MB + ' MB）才能用';
+    else if (pc.cached) msg = '模型已下載';
+    $('#punctMsg').textContent = msg;
+    $('#punctDl').hidden = !(on && !pc.cached && pc.state !== 'loading' && pc.state !== 'ready');
+    $('#punctDel').hidden = !(pc.cached && pc.state !== 'loading');
+  }
   // v49：Chrome 內建辨識沒有標點：定稿的句子顯示時補上句尾標點（原文不改，斷句規則照舊）
   var EN_Q = /^(what|why|how|where|when|who|whom|which|is|are|am|was|were|do|does|did|can|could|would|should|will|shall|have|has|may|might|isn't|aren't|don't|doesn't|didn't|won't|wouldn't|can't|couldn't|shouldn't|haven't|hasn't)\b/i;
   var EN_TAGQ = /\b(isn't it|aren't they|aren't you|don't you|doesn't it|didn't you|won't you|right|is it|are you|do you|can you)$/i;
@@ -759,8 +898,16 @@
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
     updCur();
-    if (!meta.forced && endsSentence(c.lang, c.base)) finalizeCur();
-    else if (tooLong(c.lang, c.base)) { c.long = true; finalizeCur(); }
+    var endNow = !meta.forced && endsSentence(c.lang, c.base), longNow = !endNow && tooLong(c.lang, c.base);
+    // v67：補標點小模型開著時，先讓模型看過再定稿（一段裡可能有好幾句）；模型 1.5 秒內沒回來就照舊定稿
+    if ((endNow || longNow) && !meta.cloud && !meta.sx && pcActive() && /^(ja|en|zh)$/.test(c.lang)) {
+      c.pcFin = longNow ? 'long' : 'end'; pcCheck(c);
+      setTimeout(function () { if (st.cur === c && c.pcFin) { if (c.pcFin === 'long') c.long = true; c.pcFin = ''; finalizeCur(); } }, 1500);
+      return;
+    }
+    if (endNow) finalizeCur();
+    else if (longNow) { c.long = true; finalizeCur(); }
+    if (!meta.cloud && !meta.sx && st.cur === c) pcCheck(c);
   }
   function setInterim(text) {
     text = (text || '').trim();
@@ -782,6 +929,8 @@
     if (!c) return;
     var text = joinTx(c.lang, c.base, c.live).trim();
     if (!text) { removeSeg(c); return; }
+    // v67：補標點小模型已經看過這一句（而且之後沒有新字），用補好標點的版本
+    if (c.pcOut && c.pcOut.base === c.base && !(c.live || '').trim() && c.pcOut.text) { text = c.pcOut.text; c.pcd = true; }
     c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on || sx.on || sx.closing;
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
     if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c)); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
@@ -1519,6 +1668,7 @@
     if (SR) ['ja', 'en', 'zh'].forEach(function (l) {
       var a = asrLabel(l); if (l === 'zh') a = [a[0], a[1] + '；不分說話者']; html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
+    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? (pcOn() ? '已開啟' : '已下載，沒開') : pc.state === 'loading' ? '載入中' : pc.state === 'error' ? '載不起來，用停頓斷句' : pcOn() ? '要先下載（約 ' + PC_MB + ' MB）' : '沒開'));
     html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
     // 翻譯
     html += '<li class="grp">翻譯</li>';
@@ -2051,6 +2201,21 @@
         '.empty{color:#999;font-size:16px;margin:auto}';
   }
   if (HAS_PIP) { $('#pipBtn').hidden = false; $('#pipBtn').addEventListener('click', openPip); }
+
+  // v67：補標點小模型的開關（下載前要按「下載模型」才會下載）
+  $('#punctOn').addEventListener('change', function () {
+    store('punct', this.checked ? '1' : '0');
+    if (this.checked) { pcCheckCached().then(function (hit) { if (hit) pcLoad(); renderPunct(); renderChecks(); }); }
+    renderPunct(); renderChecks();
+  });
+  $('#punctDl').addEventListener('click', function () { store('punct', '1'); pcLoad(); renderChecks(); });
+  $('#punctDel').addEventListener('click', function () {
+    var b = this;
+    if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = '再按一次確定刪除'; setTimeout(function () { b.classList.remove('sure'); b.textContent = '刪除模型'; }, 3000); return; }
+    b.classList.remove('sure'); b.textContent = '刪除模型'; pcDelete();
+  });
+  if (!IS_IOS) pcCheckCached().then(function (hit) { if (hit && pcOn()) pcLoad(); renderPunct(); renderChecks(); });
+  renderPunct();
 
   /* ---------- 啟動 ---------- */
   if (IS_IOS) {   // iPhone：短一點的字，排成一行
