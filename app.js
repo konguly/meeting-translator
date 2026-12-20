@@ -1080,11 +1080,20 @@
       var mem = asrMem();
       if (a === 'downloadable' && mem[lang] === 0) a = 'unavailable';
       if (a === 'downloadable' && mem[lang] === 1 && typeof SR.install === 'function') {
-        st.asrLocal[lang] = 'downloading';
-        return Promise.resolve(SR.install({ langs: [LANGS[lang].rec], processLocally: true })).then(function (ok) {
-          st.asrLocal[lang] = ok ? 'available' : 'downloadable';
-          if (!ok) asrMemSet(lang, null);
-        }, function () { st.asrLocal[lang] = 'downloadable'; });
+        // v78：在背景重新接上，不要擋住開始（Chrome 會故意等幾秒，以前按開始要等 10 秒才出字）
+        if (!st.asrInstalling) st.asrInstalling = {};
+        if (!st.asrInstalling[lang]) {
+          st.asrInstalling[lang] = true;
+          Promise.resolve(SR.install({ langs: [LANGS[lang].rec], processLocally: true })).then(function (ok) {
+            st.asrInstalling[lang] = false;
+            if (st.asrLocal[lang] === 'failed') return;
+            st.asrLocal[lang] = ok ? 'available' : 'downloadable';
+            if (!ok) asrMemSet(lang, null);
+            renderChecks();
+          }, function () { st.asrInstalling[lang] = false; });
+        }
+        st.asrLocal[lang] = 'downloadable';
+        return;
       }
       st.asrLocal[lang] = a;
       if (a === 'available') asrMemSet(lang, 1);
@@ -1730,7 +1739,7 @@
     else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
     if (mode === 'soniox') startSoniox();
     else if (cloudMode) startCloud();
-    else checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
+    else startRecSoon();
     keepAwake();
   }
   function stopAll(msg) {
@@ -1751,9 +1760,16 @@
     var r = st.rec; st.rec = null;
     flushInterim(); finalizeCur();
     if (r) { try { r.abort(); } catch (e) {} }
-    checkAsrLocal(st.src).then(function () { if (st.running) startRec(); });
+    startRecSoon();
   }
 
+  // v78：已經知道這個語言能不能本機辨識就馬上開始；還不知道最多等 0.8 秒，不然先用 Google 雲端
+  function startRecSoon() {
+    var lang = st.src, go = false;
+    var fire = function () { if (go) return; go = true; if (st.running && !st.rec) startRec(); };
+    if (st.asrLocal[lang] !== undefined && st.asrLocal[lang] !== 'downloading') { fire(); checkAsrLocal(lang); return; }
+    checkAsrLocal(lang).then(fire); setTimeout(fire, 800);
+  }
   function keepAwake() {
     if (!navigator.wakeLock || st.wake) return;
     navigator.wakeLock.request('screen').then(function (w) { st.wake = w; w.addEventListener('release', function () { st.wake = null; }); }).catch(function () {});
