@@ -1831,11 +1831,13 @@
     $('#sumText').textContent = sum.text || '';
     $('#sumNote').textContent = note || '';
     $('#sumCopy').disabled = $('#sumDl').disabled = !sum.text || sum.busy;
+    $('#sumCopy').hidden = $('#sumDl').hidden = !sum.text && !sum.busy;
     $('#sumAgain').disabled = sum.busy;
+    $('#sumAgain').textContent = sum.text ? '重新產生' : '用 Claude 產生';
   }
   function runSummary() {
     if (sum.busy) { sumShow($('#sumNote').textContent); return; }
-    if (!claudeKey()) { st.sumKey = true; renderEngine(); askKey('會後摘要用 Claude 產生，請先貼上你自己的 Claude API 金鑰'); return; }
+    if (!claudeKey()) { $('#sumBox').hidden = true; st.sumKey = true; renderEngine(); askKey('要在這裡直接產生會後摘要，請先貼上你自己的 Claude API 金鑰；沒有金鑰也可以用摘要視窗的「複製給 Claude」'); return; }
     var src = sumSource();
     if (!src.count) { toast('還沒有內容'); return; }
     sum.busy = true; sum.text = '';
@@ -1868,7 +1870,25 @@
       sumShow('✗ 沒有產生摘要' + (e && e.refusal ? '（Claude 沒有整理這段內容）' : claudeErrText(e)));
     });
   }
-  $('#sumBtn').addEventListener('click', function () { if (sum.text && !sum.busy && $('#sumBox').hidden) sumShow('上一次的摘要。要包含新的內容，請按「重新產生」。'); else runSummary(); });
+  $('#sumBtn').addEventListener('click', function () {
+    if (sum.text && !sum.busy && $('#sumBox').hidden) sumShow('上一次的摘要。要包含新的內容，請按「重新產生」。');
+    else if (!claudeKey() && !sum.busy) {   // v59：沒有金鑰也能打開，用「複製給 Claude」
+      if (!sumSource().count) { toast('還沒有內容'); return; }
+      sumShow('這台裝置還沒存 Claude 金鑰。可以按「複製給 Claude」自己貼到 Claude；或到「' + SET + '」填金鑰，再按「用 Claude 產生」。');
+    }
+    else runSummary();
+  });
+  // v59：把摘要的規則和最近的原文、譯文一起複製，貼到 Claude 對話就能得到同樣的紀要（不用金鑰）
+  function sumForClaude() {
+    var src = sumSource(); if (!src.count) return '';
+    return sumPrompt() + '\n\n以下是逐字稿' + (src.count < src.total ? '（最近的 ' + src.count + ' 句，共 ' + src.total + ' 句）' : '（共 ' + src.count + ' 句）') +
+      '：\n<逐字稿>\n' + src.text + '\n</逐字稿>\n\n請照上面的規則整理成會議紀要。';
+  }
+  $('#sumForClaude').addEventListener('click', function () {
+    var txt = sumForClaude(); if (!txt) { toast('還沒有內容'); return; }
+    navigator.clipboard.writeText(txt).then(function () { toast('已複製，貼到 Claude 的對話送出就好'); })
+      .catch(function () { toast('複製失敗，請再按一次'); });
+  });
   $('#sumAgain').addEventListener('click', runSummary);
   $('#sumClose').addEventListener('click', function () { $('#sumBox').hidden = true; });
   $('#sumBox').addEventListener('click', function (e) { if (e.target === this) this.hidden = true; });
