@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=57">
+<link rel="stylesheet" href="app.css?v=58">
 </head>
 <body>
 <header id="top">
@@ -89,7 +89,7 @@
     <label class="eng no-ios"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
     <label class="eng no-ios"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">送到 Claude 翻成中文，手機、平板也能用。每句講完約一兩秒出中文，要付費。</span></label>
     <div id="claudeBox" class="claudeBox" hidden>
-      <p class="note ios-only"><b>「會後摘要」用 Claude 產生紀要，要填 Claude API 金鑰。</b>翻譯用 Soniox，不用這把金鑰。</p>
+      <p class="note ios-only"><b>「摘要」用 Claude 把這場會議的原文和譯文整理成會議紀要，要填 Claude API 金鑰。</b>聽打和翻譯用 Soniox，不用這把金鑰。</p>
       <p class="note"><b>每個人用自己的 API 金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到你的金鑰，費用也各自記在自己的帳戶。</p>
       <label class="fld">你的 Claude API 金鑰
         <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk-ant- 開頭的金鑰"><button type="button" id="keyShow">顯示</button></span>
@@ -104,7 +104,7 @@
       <p class="btns"><button type="button" id="keyTest">測試金鑰</button><button type="button" id="keyChange">更換金鑰</button><button type="button" id="keyDel">刪除金鑰</button></p>
       <p id="keyMsg" class="note"></p>
       <p class="note">還沒有金鑰：用電腦或手機打開 Anthropic 的 <a href="https://platform.claude.com/" target="_blank" rel="noopener">Claude Console</a> 網站，註冊並儲值後，到「<a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">API Keys</a>」建立一把金鑰，複製後貼到上面，再按「測試金鑰」。</p>
-      <p class="note">翻譯時直接從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；估計一場一小時的會議，Haiku 大約幾塊台幣，Sonnet 大約幾十塊，實際以 Anthropic Console 的帳單為準。</p>
+      <p class="note" id="claudeCostNote">翻譯時直接從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；估計一場一小時的會議，Haiku 大約幾塊台幣，Sonnet 大約幾十塊，實際以 Anthropic Console 的帳單為準。</p>
     </div>
     <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b> <span class="note">只能配「Soniox 串流辨識」，選了聽打會一起換過去。譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
     <h3>詞彙表</h3>
@@ -133,6 +133,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=57"></script>
+<script src="app.js?v=58"></script>
 </body>
 </html>

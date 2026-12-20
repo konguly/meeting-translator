@@ -1935,6 +1935,13 @@
   if (IS_IOS) {   // iPhone：短一點的字，排成一行
     $('#setupBtn').textContent = '設定'; $('#copyBtn').textContent = '複製'; $('#dlBtn').textContent = '下載'; $('#showSrcTxt').textContent = '原文'; $('#sumBtn').textContent = '摘要';
     $('#checkTitle').textContent = '這台 iPhone 能不能用'; $('#asrTitle').textContent = '語音辨識'; $('#engTitle').textContent = '翻譯';
+    // v58：iPhone 的 Claude 金鑰只給會後摘要用，放到自己的「會後摘要」標題下，說明和費用也改成摘要的
+    var sumH = document.createElement('h3'); sumH.textContent = '會後摘要';
+    var gH = $('#glossary').previousElementSibling.previousElementSibling;   // 「詞彙表」標題
+    gH.parentNode.insertBefore(sumH, gH); gH.parentNode.insertBefore($('#claudeBox'), gH);
+    $('#claudeCostNote').textContent = '按「摘要」時，才把這場會議的原文和譯文從這台裝置送到 Anthropic，不經過別的地方。費用記在你自己的 Anthropic 帳戶，照用量收費；一場一小時的會議做一次摘要，Haiku 大約不到台幣 1 塊，Sonnet 大約台幣 3 到 5 塊，實際以 Anthropic Console 的帳單為準。';
+    $('#cmodel').options[0].textContent = 'Haiku 5.5（快、便宜）';
+    $('#cmodel').options[1].textContent = 'Sonnet 5.5（紀要比較完整、比較貴）';
   }
   layoutSplit();
   renderKeySaved();
