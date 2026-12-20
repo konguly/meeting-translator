@@ -1122,11 +1122,14 @@
           st.asrInstalling[lang] = true;
           Promise.resolve(SR.install({ langs: [recTag(lang)], processLocally: true })).then(function (ok) {
             st.asrInstalling[lang] = false;
-            asrLog('本機辨識重新接上' + lang + '：' + (ok ? '成功，下一段開始用本機' : '不行，要按「下載本機語音辨識」'));
-            if (st.asrLocal[lang] === 'failed') return;
-            st.asrLocal[lang] = ok ? 'available' : 'downloadable';
-            if (!ok) asrMemSet(lang, null);
-            renderChecks();
+            return Promise.resolve(SR.available({ langs: [recTag(lang)], processLocally: true })).then(function (a) {
+              var good = ok && a === 'available';   // v90：install 回 true 之後 Chrome 也要說 available 才算
+              asrLog('本機辨識重新接上 ' + recTag(lang) + '：install 回 ' + ok + '，Chrome 說 ' + a + (good ? '，下一段開始用本機' : '，先用雲端，可按「下載本機語音辨識」'));
+              if (st.asrLocal[lang] === 'failed') return;
+              st.asrLocal[lang] = good ? 'available' : 'downloadable';
+              if (!good) asrMemSet(lang, null);
+              renderChecks();
+            });
           }, function (e) { st.asrInstalling[lang] = false; asrLog('本機辨識重新接上' + lang + '失敗：' + (e && e.message || e)); });
         }
         st.asrLocal[lang] = 'downloadable';
@@ -1921,7 +1924,8 @@
     $('#prepTr').hidden = !HAS_TR;
     $('#prepTr').disabled = !need;
     $('#prepTr').textContent = need ? '下載翻譯模型（日、英）' : '翻譯模型已處理';
-    var asrNeed = SR && typeof SR.install === 'function' && (st.asrLocal.ja === 'downloadable' || st.asrLocal.en === 'downloadable' || st.asrLocal.zh === 'downloadable');
+    // v90：按鈕一直留著（Jason：Chrome 說還要下載，網頁卻把按鈕藏起來了）
+    var asrNeed = SR && typeof SR.install === 'function' && !IS_IOS;
     $('#prepAsr').hidden = !asrNeed;
   }
   function li(cls, text) { var k = cls.split(' ')[0]; return '<li class="' + cls + '">' + (k === 'ok' ? '✓ ' : k === 'bad' ? '✗ ' : '• ') + esc(text) + '</li>'; }
@@ -2062,15 +2066,21 @@
   $('#prepAsr').addEventListener('click', function () {
     if (!SR || typeof SR.install !== 'function') return;
     ['ja', 'en', 'zh'].forEach(function (l) {
-      if (st.asrLocal[l] !== 'downloadable') return;
+      if (st.asrLocal[l] === 'downloading') return;
+      if (st.localOff) delete st.localOff[l];
       st.asrLocal[l] = 'downloading'; renderChecks();
       asrLog('下載本機語音辨識：' + recTag(l));
       Promise.resolve(SR.install({ langs: [recTag(l)], processLocally: true })).then(function (ok) {
-        asrLog('下載本機語音辨識 ' + recTag(l) + '：' + (ok ? '成功' : '不行'));
-        st.asrLocal[l] = ok ? 'available' : 'unavailable';
-        asrMemSet(l, ok ? 1 : 0);
-        if (!ok) toast(LANGS[l].label + '本機辨識無法下載，會繼續用 Google 雲端');
-      }).catch(function () { st.asrLocal[l] = 'unavailable'; }).then(renderChecks);
+        asrLog('下載本機語音辨識 ' + recTag(l) + '：install 回 ' + ok);
+        // v90：install 回 true 不一定真的能用，再問一次 Chrome
+        return Promise.resolve(SR.available({ langs: [recTag(l)], processLocally: true })).then(function (a) {
+          asrLog('本機辨識 ' + recTag(l) + ' 現在：' + a);
+          var good = ok && a === 'available';
+          st.asrLocal[l] = good ? 'available' : (a === 'unavailable' ? 'unavailable' : 'downloadable');
+          asrMemSet(l, good ? 1 : null);
+          if (!good) toast(LANGS[l].label + '本機辨識還不能用（Chrome 說：' + a + '），先用 Google 雲端');
+        });
+      }).catch(function (e) { asrLog('下載本機語音辨識 ' + recTag(l) + ' 失敗：' + (e && e.message || e)); st.asrLocal[l] = 'unavailable'; }).then(renderChecks);
     });
   });
 
