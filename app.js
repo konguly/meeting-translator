@@ -701,18 +701,25 @@
 
   function pcLoad() {
     if (pc.state === 'loading' || pc.state === 'ready') return;
+    pc.dl = !pc.cached; pc.saveFail = false; pc.justDone = false;
     pc.state = 'loading'; pc.pct = 0; pc.err = ''; renderPunct();
     (self.__mtPcLib ? Promise.resolve(self.__mtPcLib) : import(PC_LIB)).then(function (m) {   // __mtPcLib：測試用
       m.env.allowLocalModels = false;
       return m.pipeline('token-classification', PC_MODEL, { dtype: 'q8', device: 'wasm', progress_callback: function (p) {
-        if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); renderChecks(); } }
+        if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); renderChecks(); renderPcTip(); } }
       } });
     }).then(function (t) {
       pc.tagger = t; pc.state = 'ready'; pc.cached = true; store('punctDl', '1');
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // 請瀏覽器不要自己清掉模型
       return t('hello', { ignore_labels: [] });   // 先跑一次，第一句才不會慢
-    }).then(function () { return pcCheckCached(); }).then(function () { renderPunct(); renderChecks(); updateStatus(); })
-      .catch(function (e) { pc.state = 'error'; pc.tagger = null; pc.err = String(e && e.message || e).slice(0, 120); renderPunct(); renderChecks(); });
+    }).then(function () { return pcCheckCached(); }).then(function () {
+      if (pc.dl) {   // 剛下載完：確認瀏覽器真的存起來了
+        if (!pc.cached) pc.saveFail = true;
+        else { pc.justDone = true; setTimeout(function () { pc.justDone = false; renderPcTip(); }, 6000); }
+      }
+      pc.dl = false; renderPunct(); renderChecks(); updateStatus();
+    })
+      .catch(function (e) { pc.state = 'error'; pc.tagger = null; pc.err = String(e && e.message || e).slice(0, 120); pc.cached = false; renderPunct(); renderChecks(); });
   }
 
   var PC_CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
@@ -871,10 +878,23 @@
     if (rest) { var r = curSeg(lang); r.base = ''; r.live = rest; updCur(); }
   }
   // v72：還沒下載補標點小模型的人，打開網頁時給一個可以關掉的提示（下載過就不再出現）
+  // v76：提示在下載時不消失，顯示進度和「先不要關掉網頁」，下載完說一聲再收起來
   function renderPcTip() {
     var t = $('#pcTip'); if (!t || typeof pc === 'undefined' || !pc) return;
-    t.hidden = IS_IOS || !SR || asrMode() !== 'browser' || pc.cached || pc.state !== 'off' || load('pcTipOff', '0') === '1';
+    var txt = t.querySelector('span'), dl = $('#pcTipDl'), off = $('#pcTipOff');
+    var base = !IS_IOS && SR && asrMode() === 'browser';
+    var msg = '', btns = false;
+    if (pc.state === 'loading' && pc.dl) msg = '補標點小模型下載中 ' + pc.pct + '%（約 ' + PC_MB + ' MB），下載完之前請先不要關掉網頁。';
+    else if (pc.saveFail) msg = '補標點小模型下載好了，但瀏覽器沒有把它存起來，下次打開網頁還要再下載。可能是電腦空間不夠。';
+    else if (pc.justDone) msg = '補標點小模型下載完成，之後打開網頁會自動啟用。';
+    else if (pc.state === 'error' && pc.dl) { msg = '補標點小模型沒下載成功（' + pc.err + '），可以再試一次。'; btns = true; }
+    else if (pc.state === 'off' && !pc.cached && load('pcTipOff', '0') !== '1') { msg = '建議下載「補標點小模型」（約 ' + PC_MB + ' MB，只要下載一次），Chrome 內建聽打的斷句會更準。'; btns = true; }
+    t.hidden = !base || !msg;
+    if (msg) txt.textContent = msg;
+    dl.hidden = off.hidden = !btns;
+    dl.textContent = pc.state === 'error' ? '再試一次' : '下載';
   }
+
   function renderPunct() {
     renderPcTip();
     var dl = $('#punctDl'), m = $('#punctMsg'); if (!dl) return;
@@ -2307,7 +2327,8 @@
 
   // v67：補標點小模型的開關（下載前要按「下載模型」才會下載）
   $('#punctDl').addEventListener('click', function () { pcLoad(); renderChecks(); });
-  $('#pcTipDl').addEventListener('click', function () { pcLoad(); renderChecks(); toast('補標點小模型下載中，進度在「' + SET + '」裡'); });
+  window.addEventListener('beforeunload', function (e) { if (pc.state === 'loading' && pc.dl) { e.preventDefault(); e.returnValue = ''; } });
+  $('#pcTipDl').addEventListener('click', function () { pc.state = pc.state === 'error' ? 'off' : pc.state; pcLoad(); renderChecks(); });
   $('#pcTipOff').addEventListener('click', function () { store('pcTipOff', '1'); renderPcTip(); toast('之後想用，可以在「' + SET + '」按「下載補標點小模型」'); });
   if (!IS_IOS) { pc.state = 'checking'; pcCheckCached().then(function (hit) { if (pc.state === 'checking') pc.state = 'off'; if (hit) pcLoad(); renderPunct(); renderChecks(); }); }
   renderPunct();
