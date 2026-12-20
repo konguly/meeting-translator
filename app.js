@@ -2068,12 +2068,14 @@
     // v92：Chrome 一次點擊只讓一個「要下載」的 install 過（Jason 12/20：排第二以後的都說要點擊）。
     // 所以每按一次只試一種中文代碼，而且放在最前面；不行就下次按換下一種。zh-TW 已知只會空回 true，排到後面。
     if (st.asrLocal.zh !== 'downloading') {
-      var ZH_TRY = ['zh-CN', 'cmn-Hans-CN', 'cmn-Hant-TW', 'zh-Hant-TW', 'zh', 'zh-TW'];
+      // v93：Jason 在 Chrome 裝好了台灣繁中（SODA cmn-Hant-TW），繁中排最前面，不行才用簡中
+      var ZH_TRY = ['cmn-Hant-TW', 'zh-TW', 'zh-Hant-TW', 'zh-CN', 'cmn-Hans-CN', 'zh'];
       var k = +load('zhTry', '0') || 0; if (k >= ZH_TRY.length) k = 0;
       var t = ZH_TRY[k];
       if (st.localOff) delete st.localOff.zh;
       st.asrLocal.zh = 'downloading'; renderChecks();
       asrLog('中文本機：這次試 ' + t + '（第 ' + (k + 1) + ' / ' + ZH_TRY.length + ' 種）');
+      ['cmn-Hant-TW', 'zh-TW'].forEach(function (x) { Promise.resolve(SR.available({ langs: [x], processLocally: true })).then(function (a) { asrLog('（按之前）' + x + '：' + a); }, function () {}); });
       Promise.resolve(SR.install({ langs: [t], processLocally: true })).then(function (ok) { return ok; }, function (e) { asrLog('中文 ' + t + '：install 失敗 ' + (e && e.message || e)); return false; }).then(function (ok) {
         var tries = 0;
         (function check() {
