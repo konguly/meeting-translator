@@ -1110,7 +1110,7 @@
   function checkAsrLocal(lang) {
     if (!SR || typeof SR.available !== 'function') { st.asrLocal[lang] = 'none'; return Promise.resolve(); }
     if (st.localOff && st.localOff[lang]) return Promise.resolve();
-    return Promise.resolve(SR.available({ langs: [LANGS[lang].rec], processLocally: true })).then(function (a) {
+    return Promise.resolve(SR.available({ langs: [recTag(lang)], processLocally: true })).then(function (a) {
       // v70：Chrome 有時對已經下載過的語言也回報「可下載」。這台裝置記得下載過的，就直接再裝一次
       // （已經裝好時 Chrome 不會真的下載，也不用按按鈕）；下載過但失敗的語言不再顯示下載按鈕。
       var mem = asrMem();
@@ -1120,7 +1120,7 @@
         if (!st.asrInstalling) st.asrInstalling = {};
         if (!st.asrInstalling[lang]) {
           st.asrInstalling[lang] = true;
-          Promise.resolve(SR.install({ langs: [LANGS[lang].rec], processLocally: true })).then(function (ok) {
+          Promise.resolve(SR.install({ langs: [recTag(lang)], processLocally: true })).then(function (ok) {
             st.asrInstalling[lang] = false;
             asrLog('本機辨識重新接上' + lang + '：' + (ok ? '成功，下一段開始用本機' : '不行，要按「下載本機語音辨識」'));
             if (st.asrLocal[lang] === 'failed') return;
@@ -1136,6 +1136,10 @@
       if (a === 'available') asrMemSet(lang, 1);
     }).catch(function () { st.asrLocal[lang] = 'none'; });
   }
+  // v89：Chrome 本機辨識的中文不一定認得 zh-TW（Jason 12/20：裝好後一開始就 language-not-supported）。
+  // 本機用的中文代碼依序試 zh-TW → cmn-Hant-TW → zh-CN（簡體再轉台灣繁體）；雲端一律用 zh-TW
+  var ZH_TAGS = ['zh-TW', 'cmn-Hant-TW', 'zh-CN'];
+  function recTag(lang) { if (lang !== 'zh') return LANGS[lang].rec; var t = load('zhTag', 'zh-TW'); return ZH_TAGS.indexOf(t) >= 0 ? t : 'zh-TW'; }
   function asrMem() { try { return JSON.parse(load('asrInst', '{}')) || {}; } catch (e) { return {}; } }
   // v87：清掉 v79–v86 記住的「本機辨識不能用」，改回已安裝，重新打開網頁就再試本機辨識
   (function () { if (load('asrFix87', '')) return; var m = asrMem(), ch = false; Object.keys(m).forEach(function (k) { if (m[k] === 0) { m[k] = 1; ch = true; } }); if (ch) store('asrInst', JSON.stringify(m)); store('asrFix87', '1'); })();
@@ -1166,7 +1170,8 @@
   function startRec() {
     var lang = st.src;
     var r = new SR();
-    r.lang = LANGS[lang].rec; st.icut = '';
+    var local0 = st.asrLocal[lang] === 'available';
+    r.lang = local0 ? recTag(lang) : LANGS[lang].rec; st.icut = '';
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
@@ -1174,7 +1179,7 @@
     if (local && 'processLocally' in r) r.processLocally = true;
     r._local = local;
     r._id = (st.recN = (st.recN || 0) + 1); r._n = 0;
-    asrLog('#' + r._id + ' 開始 ' + LANGS[lang].rec + (local ? ' 本機' : ' 雲端') + (pcActive() ? '，補標點開' : ''));
+    asrLog('#' + r._id + ' 開始 ' + r.lang + (local ? ' 本機' : ' 雲端') + (pcActive() ? '，補標點開' : ''));
 
     r.onresult = function (e) {
       if (st.rec !== r) return;
@@ -1184,6 +1189,7 @@
       var interim = ''; r._fin = r._fin || {};
       for (var i = 0; i < e.results.length; i++) {
         var res = e.results[i], tr = lang === 'en' ? res[0].transcript : normCJK(res[0].transcript);
+        if (lang === 'zh') tr = toTW(tr);   // v89：中文一律轉台灣繁體（本機可能回簡體）
         if (res.isFinal) {
           if (r._fin[i]) continue;   // 這一段已經定稿處理過
           r._fin[i] = 1;
@@ -1204,7 +1210,14 @@
       if (st.rec !== r) return;
       var err = e.error;
       if (err === 'no-speech' || err === 'aborted') return;
-      if (err === 'service-not-allowed' && r._local) { localFail(lang); return; } // 本機不行就改用雲端，onend 會重開
+      if (err === 'service-not-allowed' && r._local) { localFail(lang); return; }
+      if (err === 'language-not-supported' && r._local && lang === 'zh') {   // v89：換下一個中文代碼，要再按一次下載
+        var nx = ZH_TAGS[ZH_TAGS.indexOf(r.lang) + 1];
+        localFail(lang);
+        if (nx) { store('zhTag', nx); asrMemSet('zh', null); st.asrLocal.zh = 'downloadable'; delete st.localOff.zh; asrLog('中文本機辨識不認得 ' + r.lang + '，下次試 ' + nx); toast('中文本機辨識要換一種下載，請到「設定與檢查」按「下載本機語音辨識」，現在先用 Google 雲端'); }
+        else asrLog('中文本機辨識三種代碼都不行，用 Google 雲端');
+        renderChecks(); return;
+      } // 本機不行就改用雲端，onend 會重開
       // 剛切換或剛開始時，上一個收音可能還沒放掉麥克風：本機辨識改用 Google 雲端，其他的稍等再試，最多 3 次
       var fresh = Date.now() - Math.max(st.lastStart || 0, st.switchedAt || 0) < 6000;
       if (fresh && (err === 'audio-capture' || err === 'not-allowed' || err === 'service-not-allowed' || err === 'language-not-supported' || err === 'network')) {
@@ -2051,7 +2064,9 @@
     ['ja', 'en', 'zh'].forEach(function (l) {
       if (st.asrLocal[l] !== 'downloadable') return;
       st.asrLocal[l] = 'downloading'; renderChecks();
-      Promise.resolve(SR.install({ langs: [LANGS[l].rec], processLocally: true })).then(function (ok) {
+      asrLog('下載本機語音辨識：' + recTag(l));
+      Promise.resolve(SR.install({ langs: [recTag(l)], processLocally: true })).then(function (ok) {
+        asrLog('下載本機語音辨識 ' + recTag(l) + '：' + (ok ? '成功' : '不行'));
         st.asrLocal[l] = ok ? 'available' : 'unavailable';
         asrMemSet(l, ok ? 1 : 0);
         if (!ok) toast(LANGS[l].label + '本機辨識無法下載，會繼續用 Google 雲端');
