@@ -31,7 +31,8 @@
         pieces.push(pc);
       } else if ((field === 2 || field === 3) && wt === 2) {
         var len2 = varint(), end2 = p + len2, o = field === 2 ? spec : norm;
-        sub(end2, function (f, w) { if (w === 0) o[f] = varint(); else skip(w); });
+        try { sub(end2, function (f, w) { if (w === 0) o[f] = varint(); else skip(w); }); } catch (e) { o.err = String(e); }
+        p = end2;
       } else skip(wt);
     }
     return { pieces: pieces, spec: spec, norm: norm };
