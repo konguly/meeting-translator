@@ -149,7 +149,7 @@
       var post = r.out.post_preds || r.out[P.info.outputs[1]], seg = r.out.seg_preds || r.out[P.info.outputs[3]];
       var n = Math.min(r.enc.ids.length, MAXLEN - 2), out = '', last = 0, sents = [];
       for (var i = 0; i < n; i++) {
-        var end = r.enc.ends[i] + 1;   // 這個 token 在原文的結束（不含）
+        var end = r.enc.ends[i];   // 這個 token 在原文的結束（不含）
         var lab = post ? POST[post.data[i + 1]] || '' : '';
         var sb = seg ? !!seg.data[i + 1] : false;
         // 只在 token 結束是字的邊界時加標點（英文 token 可能只是字的一部分）

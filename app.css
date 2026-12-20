@@ -140,4 +140,4 @@ button[hidden]{display:none!important}
 /* v62：中文模式只留下方的繁體中文逐字稿（跟關掉原文一樣），每句前面標說話者 */
 body.zhonly .srcPane,body.zhonly .divider{display:none}
 body.zhonly .zhPane{flex-grow:1!important}
-body.zhonly .zhPane .ln[data-sp]::before{content:attr(data-sp) "：";color:var(--muted);font-size:.7em;font-weight:400;margin-right:4px}
+.zhPane .ln[data-sp]::before{content:attr(data-sp) "：";color:var(--muted);font-size:.7em;font-weight:400;margin-right:4px}

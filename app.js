@@ -506,6 +506,11 @@
     if (s.zhEl) s.zhEl.remove();
     var i = st.segs.indexOf(s); if (i >= 0) st.segs.splice(i, 1);
   }
+  function segSp(s) {
+    if (s.sp) return s.sp;
+    if (!s.spc) return '';
+    var bs = ''; for (var k in s.spc) if (!bs || s.spc[k] > s.spc[bs]) bs = k; return bs;
+  }
   function renderSeg(s) {
     var s1 = atEnd(srcPane), s2 = atEnd(zhPane);
     clearEmpty();
@@ -517,7 +522,9 @@
       zhPane.appendChild(s.zhEl);
     }
     s.srcEl.classList.toggle('live', !s.final);
-    s.srcEl.querySelector('.meta').textContent = hhmmss(s.t);
+    // v66：Soniox 有分說話者時，前面顯示說話者（會後摘要填的名字），沒有才顯示時間（Jason 12/20）
+    var sp = segSp(s);
+    s.srcEl.querySelector('.meta').textContent = sp ? spName(sp) : hhmmss(s.t);
     var wait = s === st.cur && cl.pendingN > 0;
     s.srcEl.querySelector('.tx').textContent = wait ? (s.src ? s.src + ' 🎧…' : '🎧 辨識中…') : punctSrc(s);
     var zh = s.zhEl, cls = 'ln', h0 = zh.offsetHeight;
@@ -526,7 +533,7 @@
     else { zh.textContent = '…'; cls += ' wait'; }
     if (!s.final) cls += ' live';
     // v62：中文模式只留下方的中文逐字稿，每句前面標說話者（Soniox 分的，名字在會後摘要裡改）
-    if (s.sp && s.lang === 'zh' && st.src === 'zh') zh.setAttribute('data-sp', spName(s.sp)); else zh.removeAttribute('data-sp');
+    if (sp) zh.setAttribute('data-sp', spName(sp)); else zh.removeAttribute('data-sp');
     // v45：還沒定稿翻好之前，中文這一行只長不縮，上面的字才不會上下跳；翻好才放開
     zh.className = cls;
     if (s.done || s.err) zh.style.minHeight = '';
@@ -1900,7 +1907,7 @@
     Array.prototype.forEach.call(box.querySelectorAll('input'), function (inp) {
       inp.addEventListener('input', function () {
         var m = spNames(); m[inp.getAttribute('data-sp')] = inp.value; store('spk', JSON.stringify(m));
-        st.segs.forEach(function (x) { if (x.sp && x.zhEl && x.zhEl.hasAttribute('data-sp')) x.zhEl.setAttribute('data-sp', spName(x.sp)); });   // 中文逐字稿上的名字跟著改
+        st.segs.forEach(function (x) { if (x.sp && x.zhEl && x.zhEl.hasAttribute('data-sp')) x.zhEl.setAttribute('data-sp', spName(x.sp)); if (x.sp && x.srcEl) x.srcEl.querySelector('.meta').textContent = spName(x.sp); });   // 中文逐字稿上的名字跟著改
         pipDirty();
       });
     });
