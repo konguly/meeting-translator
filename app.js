@@ -544,7 +544,7 @@
   }
   function showEmpty() {
     setTimeout(pipDirty, 0);
-    srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡</div>';
+    srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡' + (asrMode() === 'browser' && !IS_IOS ? '<br><small>Chrome 內建聽打不分說話者</small>' : '') + '</div>';
     zhPane.innerHTML = '<div class="pad"></div><div class="empty">' + (st.src === 'zh' ? '按 <span class="nw">🎤 開始</span><br>繁體中文逐字稿會出現在這裡' + (asrMode() === 'browser' ? '<br><small>Chrome 內建聽打不分說話者</small>' : '') : '中文翻譯會出現在這裡') + '</div>';
   }
 
@@ -1666,7 +1666,8 @@
     html += '<li class="grp">聽打</li>';
     html += li(SR ? 'ok' : 'bad', (IS_IOS ? 'iPhone' : 'Chrome') + ' 內建語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome') + (SR && asrMode() === 'browser' ? NOW : ''));
     if (SR) ['ja', 'en', 'zh'].forEach(function (l) {
-      var a = asrLabel(l); if (l === 'zh') a = [a[0], a[1] + '；不分說話者']; html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
+      var a = asrLabel(l); a = [a[0], a[1] + '；不分說話者'];   // v68：Chrome 內建三種語言都不分說話者
+      html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
     if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? (pcOn() ? '已開啟' : '已下載，沒開') : pc.state === 'loading' ? '載入中' : pc.state === 'error' ? '載不起來，用停頓斷句' : pcOn() ? '要先下載（約 ' + PC_MB + ' MB）' : '沒開'));
     html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
@@ -1706,10 +1707,10 @@
     }
     var t = trLabel(soloLang(st.src) ? 'ja' : st.src);
     var parts = [];
-    if (st.running) parts.push('正在聽' + L + (sx.on ? '（Soniox 串流辨識，' + sxCost() + '）' : cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : st.rec && st.rec._local ? '（本機辨識）' : ''));
+    if (st.running) parts.push('正在聽' + L + (sx.on ? '（Soniox 串流辨識，' + sxCost() + '）' : cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : st.rec && st.src !== 'zh' ? '（' + (st.rec._local ? '本機辨識，' : '') + '不分說話者）' : st.rec && st.rec._local ? '（本機辨識）' : ''));
     else if (asrMode() === 'soniox') parts.push('對方說' + L + '，按開始（Soniox 串流辨識' + (sxKey() ? '' : '，還沒填金鑰') + (sx.sec ? '；' + sxCost() : '') + '）');
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
-    else parts.push('對方說' + L + '，按開始');
+    else parts.push('對方說' + L + '，按開始' + (asrMode() === 'browser' && st.src !== 'zh' ? '（Chrome 內建，不分說話者）' : ''));
     if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯' + (asrMode() === 'browser' ? '，不分說話者' : ''));
     else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯' + (sx.trChars ? '（約 ' + money(sxTrUsd()) + '）' : ''));
     else if (engine() === 'claude') parts.push('翻譯：Claude 雲端翻譯（' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '，' + claudeCost() : '') : '，還沒填金鑰') + '）');
@@ -1738,7 +1739,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
     if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
     if (HAS_TR && fromUser && engine() === 'chrome' && lang === 'mix') { getTranslator('ja'); getTranslator('en'); }
-    if (lang === 'zh' && asrMode() === 'browser' && fromUser && changed) toast('Chrome 內建聽打不分說話者，要分人請改用 Soniox 串流辨識');
+    if (/^(ja|en|zh)$/.test(lang) && asrMode() === 'browser' && fromUser && changed) toast('Chrome 內建聽打不分說話者，要分人請改用 Soniox 串流辨識');
     if (sxOnlyLang(lang) && asrMode() !== 'soniox') {   // 混講要靠 Soniox
       if (fromUser) toast(LANGS[lang].label + '要用 Soniox 串流辨識，聽打一起換過去');
       setAsr('soniox'); updateStatus(); return;
