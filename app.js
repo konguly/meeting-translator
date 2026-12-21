@@ -1910,7 +1910,7 @@
     if (!SR) return ['bad', '不支援'];
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
-    if (a === 'downloading') return ['mid', 'Google 雲端（本機辨識準備中）'];
+    if (a === 'downloading') { if (lang === 'zh' && st.zhDl) return ['mid', '本機辨識下載中（' + (st.zhDl.t === 'zh-CN' ? '簡體' : '台灣繁體') + '，已等 ' + Math.round((Date.now() - st.zhDl.at) / 1000) + ' 秒；Chrome 不給進度，最多約 30 秒）']; return ['mid', 'Google 雲端（本機辨識準備中）']; }
     if (a === 'unavailable' && !IS_IOS) return ['mid', 'Google 雲端（這台電腦的本機辨識不能用）'];
     if (a === 'failed') return ['mid', 'Google 雲端（本機辨識這次不能用，重新整理後再試）'];
     if (IS_IOS) return ['ok', 'iPhone 內建語音辨識，需要網路；停頓時會自己停，網頁會自動接上'];
@@ -2098,11 +2098,13 @@
     // 所以每按一次只試一種中文代碼，而且放在最前面；不行就下次按換下一種。zh-TW 已知只會空回 true，排到後面。
     if (st.asrLocal.zh !== 'downloading') {
       // v93：Jason 在 Chrome 裝好了台灣繁中（SODA cmn-Hant-TW），繁中排最前面，不行才用簡中
-      var ZH_TRY = ['cmn-Hant-TW', 'zh-TW', 'zh-Hant-TW', 'zh-CN', 'cmn-Hans-CN', 'zh'];
+      // v102：Chrome 會把 zh-TW、zh-Hant-TW 都換成 cmn-Hant-TW，zh-CN 換成 cmn-Hans-CN（components/soda/constants.cc），所以只要試兩種：繁中、簡中
+      var ZH_TRY = ['cmn-Hant-TW', 'zh-CN'];
       var k = +load('zhTry', '0') || 0; if (k >= ZH_TRY.length) k = 0;
       var t = ZH_TRY[k];
       if (st.localOff) delete st.localOff.zh;
-      st.asrLocal.zh = 'downloading'; renderChecks();
+      st.asrLocal.zh = 'downloading'; st.zhDl = { t: t, at: Date.now() }; renderChecks();
+      toast('中文本機辨識（' + (k ? '簡體' : '台灣繁體') + '）下載中，最多約 30 秒…');
       asrLog('中文本機：這次試 ' + t + '（第 ' + (k + 1) + ' / ' + ZH_TRY.length + ' 種）');
       ['cmn-Hant-TW', 'zh-TW'].forEach(function (x) { Promise.resolve(SR.available({ langs: [x], processLocally: true })).then(function (a) { asrLog('（按之前）' + x + '：' + a); }, function () {}); });
       Promise.resolve(SR.install({ langs: [t], processLocally: true })).then(function (ok) { return ok; }, function (e) { asrLog('中文 ' + t + '：install 失敗 ' + (e && e.message || e)); return false; }).then(function (ok) {
@@ -2114,11 +2116,14 @@
               store('zhTag', t); store('zhTry', '0'); st.asrLocal.zh = 'available'; asrMemSet('zh', 1);
               asrLog('中文本機辨識可以用了，用 ' + t); toast('中文本機辨識可以用了（' + t + '），按開始就會用'); renderChecks(); return;
             }
-            if (++tries <= 6) { setTimeout(check, 5000); return; }   // 等 30 秒（下載可能要一點時間）
+            if (++tries <= 6) { renderChecks(); setTimeout(check, 5000); return; }   // 等 30 秒（下載可能要一點時間）
             store('zhTry', String(k + 1)); st.asrLocal.zh = 'unavailable'; asrMemSet('zh', null);
             var more = k + 1 < ZH_TRY.length;
-            asrLog('中文 ' + t + ' 不行' + (more ? '，下次按「下載本機語音辨識」會試 ' + ZH_TRY[k + 1] : '，6 種都試過了'));
-            toast(more ? '中文本機辨識這種不行，再按一次「下載本機語音辨識」試下一種（還有 ' + (ZH_TRY.length - k - 1) + ' 種）' : '6 種中文代碼都試過了，這台電腦的 Chrome 沒有中文本機辨識，會用 Google 雲端');
+            asrLog('中文 ' + t + ' 30 秒還沒裝好' + (more ? '，下次按「下載本機語音辨識」會試簡體 zh-CN' : ''));
+            // v102：台灣繁中要先在 Chrome 的「即時字幕」加「中文（台灣）」才會下載（Jason 12/20、12/21 兩台電腦都這樣）
+            toast(more ? '台灣繁中還沒裝好。Chrome 要先下載：設定 → 無障礙 → 即時字幕，語言加「中文（繁體，台灣）」，裝好後再按一次「下載本機語音辨識」。不想裝的話，再按一次會改用簡體中文。'
+                       : '簡體中文也沒裝好，這台電腦先用 Google 雲端');
+            if (!more) store('zhTry', '0');
             renderChecks();
           });
         })();
