@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=2">
+<link rel="stylesheet" href="app.css?v=3">
 </head>
 <body>
 <header id="top">
@@ -133,16 +133,16 @@
     <div class="phead"><b>設定</b><button type="button" class="x" data-close="setup" aria-label="關閉">✕</button></div>
     <p class="note"><b>每個人用自己的金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到，費用也記在自己的帳戶。</p>
 
-    <h3>分講者、轉文字：ElevenLabs</h3>
+    <h3>分講者、轉文字：Soniox</h3>
     <div class="box">
-      <label class="fld">你的 ElevenLabs API 金鑰
-        <span class="keyrow"><input type="password" id="ekey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk_ 開頭的金鑰"><button type="button" class="show" data-for="ekey">顯示</button></span>
+      <label class="fld">你的 Soniox API 金鑰（和「開會即時翻譯」共用同一把）
+        <span class="keyrow"><input type="password" id="skey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 Soniox 的金鑰"><button type="button" class="show" data-for="skey">顯示</button></span>
       </label>
-      <p id="ekeySaved" class="note"></p>
-      <p class="btns"><button type="button" id="ekeyTest">測試金鑰</button><button type="button" id="ekeyChange">更換金鑰</button><button type="button" id="ekeyDel">刪除金鑰</button></p>
-      <p id="ekeyMsg" class="note"></p>
-      <p class="note">還沒有金鑰：打開 <a href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noopener">ElevenLabs 的 API Keys</a> 頁面，註冊後建立一把金鑰（權限至少要開「Speech to Text」），複製後貼到上面，再按「測試金鑰」。</p>
-      <p class="note">用 Scribe v3 模型。官方價格每小時錄音 0.20 美元（約台幣 6～7 元），分講者不另外收費；有填「議程、專有名詞」時每小時多 0.05 美元。安靜的時間也算錢。實際以 ElevenLabs 的帳單為準。</p>
+      <p id="skeySaved" class="note"></p>
+      <p class="btns"><button type="button" id="skeyTest">測試金鑰</button><button type="button" id="skeyChange">更換金鑰</button><button type="button" id="skeyDel">刪除金鑰</button></p>
+      <p id="skeyMsg" class="note"></p>
+      <p class="note">還沒有金鑰：打開 <a href="https://console.soniox.com/" target="_blank" rel="noopener">Soniox Console</a>，註冊並儲值後建立一把 API 金鑰，複製後貼到上面，再按「測試金鑰」。</p>
+      <p class="note">用 Soniox 錄音檔辨識（stt-async-v6）。官方價格每小時錄音約 0.10 美元（約台幣 3 元），分講者、語言判斷都含在內。一個檔最長 300 分鐘。轉好後網頁會把上傳到 Soniox 的錄音和逐字稿刪掉。實際以 Soniox 的帳單為準。</p>
     </div>
 
     <h3>整理會議紀錄：Claude（可不填，不填就用「複製給 Claude」）</h3>
@@ -190,6 +190,6 @@ setTimeout(function(){
   b.textContent = '您的瀏覽器版本太舊，請更新 iOS 或改用其他瀏覽器。';
 }, 8000);
 </script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

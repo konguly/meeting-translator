@@ -1,13 +1,14 @@
-/* 會後會議紀錄：錄音或上傳 → ElevenLabs Scribe v3 分講者轉文字 → 標名字和哪一方 → Claude 整理成中文會議紀錄 */
+/* 會後會議紀錄：錄音或上傳 → Soniox 錄音檔辨識（分講者）→ 標名字和哪一方 → Claude 整理成中文會議紀錄 */
 (function () {
   'use strict';
 
   var LS = 'mm.';
   var CKEY = 'mt.ckey';            // Claude 金鑰和「開會即時翻譯」共用同一格
-  var EL_URL = 'https://api.elevenlabs.io/v1/speech-to-text';
-  var EL_MODEL = 'scribe_v3';
-  var EL_PRICE = 0.20;             // 美元／小時（ElevenLabs 官方 API 價格，分講者不另收）
-  var EL_KEYTERM = 0.05;           // 有送專有名詞時，每小時加收
+  // v3（Jason 12/21「換成 Soniox，把 ElevenLabs 拿掉」）：Soniox 錄音檔辨識，金鑰和「開會即時翻譯」共用 mt.skey
+  var SKEY = 'mt.skey';
+  var SX_API = 'https://api.soniox.com/v1';
+  var SX_MODEL = 'stt-async-v6';
+  var SX_PRICE = 0.10;             // 美元／小時（soniox.com/pricing：錄音檔約 0.10 美元一小時，分講者、語言判斷都含在內）
   var CLAUDE_PRICE = { 'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10], 'claude-haiku-5-5': [0.10, 0.50] };
   var MODELS = { 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
   var COLORS = ['#2f6f5e', '#e08a2c', '#3c6fb4', '#b0457a', '#7a5cc0', '#4a9a3a', '#c0503c', '#2a8fa0', '#8a6d3b', '#5d6b75'];
@@ -438,14 +439,14 @@
   player.addEventListener('timeupdate', function () { if (stopAt && player.currentTime >= stopAt) { stopAt = 0; player.pause(); } });
 
   /* ---------- 金鑰 ---------- */
-  function ekey() { return (load(LS + 'ekey', '') || '').trim(); }
+  function skey() { return (load(SKEY, '') || '').trim(); }
   function ckey() { return (load(CKEY, '') || '').trim(); }
   function cmodel() { var x = load(LS + 'cmodel', 'claude-sonnet-5-5'); return MODELS[x] ? x : 'claude-sonnet-5-5'; }
   function keyUI(kind) {
-    var input = $('#' + kind), saved = $('#' + kind + 'Saved'), getter = kind === 'ekey' ? ekey : ckey, lsKey = kind === 'ekey' ? LS + 'ekey' : CKEY;
+    var input = $('#' + kind), saved = $('#' + kind + 'Saved'), getter = kind === 'skey' ? skey : ckey, lsKey = kind === 'skey' ? SKEY : CKEY;
     var paint = function () {
       var k = getter();
-      input.value = ''; input.placeholder = k ? '已存好（' + mask(k) + '）' : (kind === 'ekey' ? '貼上 sk_ 開頭的金鑰' : '貼上 sk-ant- 開頭的金鑰');
+      input.value = ''; input.placeholder = k ? '已存好（' + mask(k) + '）' : (kind === 'skey' ? '貼上 Soniox 的金鑰' : '貼上 sk-ant- 開頭的金鑰');
       saved.textContent = k ? '已存好金鑰 ' + mask(k) + '，只存在這台裝置。' : '還沒有金鑰。';
       $('#' + kind + 'Change').hidden = !k; $('#' + kind + 'Del').hidden = !k;
       updateStatus();
@@ -463,7 +464,7 @@
     twice($('#' + kind + 'Del'), '確定刪除', function () {
       try { localStorage.removeItem(lsKey); } catch (e) {}
       if (kind === 'ckey') client = null;
-      paint(); $('#' + kind + 'Msg').textContent = kind === 'ckey' ? '已刪除（開會即時翻譯也一起刪了，因為是同一把）。' : '已刪除。';
+      paint(); $('#' + kind + 'Msg').textContent = '已刪除（開會即時翻譯也一起刪了，因為是同一把）。';
     });
     paint();
     return paint;
@@ -476,8 +477,8 @@
   $('#sides').value = sides().join('\n');
   $('#sides').addEventListener('input', function () { store(LS + 'sides', $('#sides').value); renderSpk(); });
 
-  /* ---------- ElevenLabs Scribe v3：分講者、轉文字 ---------- */
-  var asr = { on: false, xhr: null, t0: 0, timer: null };
+  /* ---------- Soniox 錄音檔辨識：上傳 → 建立工作 → 等它做完 → 拿逐字稿 → 刪掉雲端的檔案 ---------- */
+  var asr = { on: false, xhr: null, t0: 0, timer: null, cancel: false, pollT: null };
   function keyterms() {
     var raw = (m.terms || '').split(/[\n、,，;；]+/).concat(peopleNames());
     var seen = {}, out = [];
@@ -488,92 +489,119 @@
     });
     return out.slice(0, 200);
   }
-  function asrCost(sec, withTerms) { return (sec || 0) / 3600 * (EL_PRICE + (withTerms ? EL_KEYTERM : 0)); }
+  function asrCost(sec) { return (sec || 0) / 3600 * SX_PRICE; }
   function estimate() {
     if (!st.blob) { $('#asrNote').textContent = ''; return; }
-    var kt = keyterms().length > 0;
-    var t = m.audioDur ? '這段 ' + durText(m.audioDur) + '，轉文字約 ' + money(asrCost(m.audioDur, kt)) + (kt ? '（含專有名詞加價）' : '') + '。' : '';
+    var t = m.audioDur ? '這段 ' + durText(m.audioDur) + '，轉文字約 ' + money(asrCost(m.audioDur)) + '。' : '';
+    if (m.audioDur > 300 * 60) t += 'Soniox 一個檔最長 300 分鐘，這段太長了。';
     if (m.utts.length) t += '這段已經轉好了，再按一次會重新轉、重新收費。';
     else t += '大約要等錄音長度的十分之一到五分之一，請保持網頁開著。';
     $('#asrNote').textContent = t;
   }
-  function elErr(status, body) {
-    var d = body && body.detail, msg = '', code = '';
-    if (d && typeof d === 'object' && !Array.isArray(d)) { code = d.status || d.code || ''; msg = d.message || ''; }
-    else if (Array.isArray(d)) msg = d.map(function (x) { return x.msg || ''; }).join('；');
-    else if (typeof d === 'string') msg = d;
-    if (status === 0) return '連不上 ElevenLabs，請檢查網路後再試';
-    if (status === 401 && /quota/i.test(code + msg)) return 'ElevenLabs 帳戶額度用完了，請到 ElevenLabs 加值或升級方案';
-    if (status === 401 && /permission/i.test(code + msg)) return '這把 ElevenLabs 金鑰沒有開「Speech to Text」權限，請到 ElevenLabs 改權限或換一把';
-    if (status === 401) return 'ElevenLabs 金鑰不對，請到「設定」重新貼上';
-    if (status === 402) return 'ElevenLabs 帳戶需要付款或加值';
-    if (status === 413) return '檔案太大（上限 5 GB）';
-    if (status === 429) return 'ElevenLabs 一時太忙或同時太多工作，請過一分鐘再試';
-    if (status >= 500) return 'ElevenLabs 暫時有問題，請過一下再試';
-    return 'ElevenLabs 回覆錯誤（' + status + '）' + (msg ? '：' + msg : '');
+  function sxErr(status, body) {
+    var msg = (body && (body.message || body.error_message)) || '', type = (body && body.error_type) || '';
+    if (status === 0) return '連不上 Soniox，請檢查網路後再試';
+    if (status === 401) return 'Soniox 金鑰不對，請到「設定」重新貼上';
+    if (status === 402) return 'Soniox 帳戶餘額不夠，請到 Soniox 加值';
+    if (status === 413) return '檔案太大，Soniox 收不下';
+    if (status === 429) return 'Soniox 一時太忙或同時太多工作，請過一分鐘再試';
+    if (status >= 500) return 'Soniox 暫時有問題，請過一下再試';
+    return 'Soniox 回覆錯誤（' + status + '）' + (msg ? '：' + msg : type ? '：' + type : '');
   }
-  function elPost(fd, onUp) {
+  // 送一個要求給 Soniox；上傳檔案時可以看進度
+  function sxReq(method, path, body, onUp) {
     return new Promise(function (res, rej) {
       var x = new XMLHttpRequest();
       asr.xhr = x;
-      x.open('POST', EL_URL);
-      x.setRequestHeader('xi-api-key', ekey());
+      x.open(method, SX_API + path);
+      x.setRequestHeader('Authorization', 'Bearer ' + skey());
+      if (body && !(body instanceof FormData)) { x.setRequestHeader('Content-Type', 'application/json'); body = JSON.stringify(body); }
       x.timeout = 0;
-      x.upload.onprogress = function (e) { if (onUp && e.lengthComputable) onUp(e.loaded / e.total); };
-      x.upload.onload = function () { if (onUp) onUp(1); };
+      if (onUp) {
+        x.upload.onprogress = function (e) { if (e.lengthComputable) onUp(e.loaded / e.total); };
+        x.upload.onload = function () { onUp(1); };
+      }
       x.onload = function () {
-        var body = null; try { body = JSON.parse(x.responseText); } catch (e) {}
-        if (x.status >= 200 && x.status < 300 && body) res(body);
-        else { var er = new Error(elErr(x.status, body)); er.status = x.status; er.body = body; rej(er); }
+        var b = null; try { b = JSON.parse(x.responseText); } catch (e) {}
+        if (x.status >= 200 && x.status < 300) res(b || {});
+        else { var er = new Error(sxErr(x.status, b)); er.status = x.status; er.body = b; rej(er); }
       };
-      x.onerror = function () { var er = new Error(elErr(0)); er.status = 0; rej(er); };
+      x.onerror = function () { var er = new Error(sxErr(0)); er.status = 0; rej(er); };
       x.onabort = function () { var er = new Error('已取消'); er.abort = true; rej(er); };
-      x.send(fd);
+      x.send(body || null);
     });
   }
-  function asrForm(withTerms) {
-    var fd = new FormData();
-    var b = st.blob, nm = m.audioName || ('audio.' + extOf(b.type || ''));
-    fd.append('model_id', EL_MODEL);
-    fd.append('file', b, nm);
-    fd.append('diarize', 'true');
-    fd.append('timestamps_granularity', 'word');
-    fd.append('tag_audio_events', 'false');
-    fd.append('infer_speaker_names', 'true');
-    if (m.lang) fd.append('language_code', m.lang);
-    if (m.count) fd.append('num_speakers', m.count);
-    if (withTerms) keyterms().forEach(function (t) { fd.append('keyterms', t); });
-    return fd;
+  function sxCleanup(tid, fid) {   // 做完就刪掉雲端的逐字稿和錄音（Soniox 不會自己刪，30 天後才清）
+    var k = skey(), h = { Authorization: 'Bearer ' + k };
+    if (tid) fetch(SX_API + '/transcriptions/' + tid, { method: 'DELETE', headers: h }).catch(function () {});
+    if (fid) fetch(SX_API + '/files/' + fid, { method: 'DELETE', headers: h }).catch(function () {});
+  }
+  function sxConfig(fid, withTerms) {
+    var cfg = { model: SX_MODEL, file_id: fid, enable_speaker_diarization: true, enable_language_identification: true,
+                language_hints: m.lang ? [m.lang] : ['zh', 'ja', 'en'] };
+    var kt = withTerms ? keyterms() : [];
+    if (kt.length) cfg.context = { terms: kt };
+    return cfg;
   }
   function runAsr() {
-    if (asr.on) { if (asr.xhr) asr.xhr.abort(); return; }
+    if (asr.on) { asr.cancel = true; if (asr.xhr) asr.xhr.abort(); clearTimeout(asr.pollT); return; }
     if (!st.blob) { toast('先錄音或選一個錄音檔'); return; }
-    if (!ekey()) { openSetup(); $('#ekeyMsg').textContent = '先貼上你自己的 ElevenLabs 金鑰，才能分講者、轉文字。'; return; }
+    if (!skey()) { openSetup(); $('#skeyMsg').textContent = '先貼上你自己的 Soniox 金鑰，才能分講者、轉文字。'; return; }
     if (rec.on) { toast('先停止錄音'); return; }
-    var kt = keyterms().length > 0;
-    asr.on = true; asr.t0 = Date.now();
+    if (m.audioDur > 300 * 60) { toast('Soniox 一個檔最長 300 分鐘，這段太長了', 5000); return; }
+    asr.on = true; asr.cancel = false; asr.t0 = Date.now();
     var btn = $('#asrBtn'); btn.textContent = '取消'; btn.classList.remove('primary');
-    var up = 0, upDone = false;
+    var up = 0, stage = 'up', fid = '', tid = '';
     var show = function () {
       var s = Math.round((Date.now() - asr.t0) / 1000);
-      $('#asrNote').textContent = upDone ? 'ElevenLabs 正在分講者、轉文字…已等 ' + durText(s) + '。請保持網頁開著、螢幕不要關。' : '上傳錄音中… ' + Math.round(up * 100) + '%';
+      $('#asrNote').textContent = stage === 'up' ? '上傳錄音中… ' + Math.round(up * 100) + '%'
+        : 'Soniox 正在分講者、轉文字…已等 ' + durText(s) + '。請保持網頁開著、螢幕不要關。';
       updateStatus();
     };
     asr.timer = setInterval(show, 1000); show();
-    var onUp = function (p) { up = p; if (p >= 1) upDone = true; show(); };
     var w = null;
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (x) { w = x; }).catch(function () {});
-    elPost(asrForm(kt), onUp).catch(function (e) {
-      // 專有名詞格式不被接受時，拿掉再送一次
-      if (kt && e.status === 422) { kt = false; up = 0; upDone = false; toast('專有名詞沒被接受，先不用專有名詞再試一次', 4000); return elPost(asrForm(false), onUp); }
-      throw e;
+    var b = st.blob, nm = m.audioName || ('audio.' + extOf(b.type || ''));
+    var fd = new FormData(); fd.append('file', b, nm);
+    var create = function (withTerms) {
+      return sxReq('POST', '/transcriptions', sxConfig(fid, withTerms)).catch(function (e) {
+        // 專有名詞格式不被接受時，拿掉再送一次
+        if (withTerms && e.status === 400 && keyterms().length) { toast('專有名詞沒被接受，先不用專有名詞再試一次', 4000); return create(false); }
+        throw e;
+      });
+    };
+    var poll = function () {
+      return new Promise(function (res, rej) {
+        (function tick() {
+          if (asr.cancel) { var er = new Error('已取消'); er.abort = true; rej(er); return; }
+          sxReq('GET', '/transcriptions/' + tid).then(function (r) {
+            if (r.status === 'completed') res(r);
+            else if (r.status === 'error') { var er = new Error('Soniox 轉文字失敗' + (r.error_message ? '：' + r.error_message : '')); rej(er); }
+            else asr.pollT = setTimeout(tick, 3000);
+          }, function (e) {
+            if (e.status === 0 || e.status === 429 || e.status >= 500) asr.pollT = setTimeout(tick, 5000);   // 網路一時斷掉就再等
+            else rej(e);
+          });
+        })();
+      });
+    };
+    var info = null;
+    sxReq('POST', '/files', fd, function (p) { up = p; show(); }).then(function (f) {
+      fid = f.id; stage = 'wait'; up = 1; show();
+      if (asr.cancel) { var er = new Error('已取消'); er.abort = true; throw er; }
+      return create(true);
+    }).then(function (t) {
+      tid = t.id; return poll();
     }).then(function (r) {
-      gotTranscript(r, kt);
+      info = r; return sxReq('GET', '/transcriptions/' + tid + '/transcript');
+    }).then(function (tr) {
+      return gotTranscript(tr, info);
     }).catch(function (e) {
       if (!e.abort) { $('#asrNote').textContent = e.message; toast(e.message, 6000); }
       else estimate();
     }).then(function () {
-      clearInterval(asr.timer); asr.on = false; asr.xhr = null;
+      sxCleanup(tid, fid);
+      clearInterval(asr.timer); clearTimeout(asr.pollT); asr.on = false; asr.xhr = null;
       if (w) { try { w.release(); } catch (e) {} }
       btn.textContent = '分出講者並轉成文字'; btn.classList.add('primary');
       updateStatus();
@@ -581,44 +609,55 @@
   }
   $('#asrBtn').addEventListener('click', runAsr);
 
-  function gotTranscript(r, kt) {
-    var words = (r && r.words) || [];
-    if (r && Array.isArray(r.transcripts) && r.transcripts.length) words = r.transcripts[0].words || [];
-    var utts = buildUtts(words);
+  // Soniox 的中文是簡體：講中文的段落轉成台灣繁體，只換字形不換用詞（和「開會即時翻譯」一樣）；日文的漢字不動
+  var ccP = null;
+  function loadCC() {
+    if (ccP) return ccP;
+    ccP = new Promise(function (res) {
+      if (window.OpenCC) { res(window.OpenCC); return; }
+      var sc = document.createElement('script'); sc.src = '../vendor/opencc.js?v=1';
+      sc.onload = function () { res(window.OpenCC || null); }; sc.onerror = function () { ccP = null; res(null); };
+      document.head.appendChild(sc);
+    }).then(function (O) { try { return O ? O.Converter({ from: 'cn', to: 'tw' }) : null; } catch (e) { return null; } });
+    return ccP;
+  }
+  function gotTranscript(r, info) {
+    var tokens = (r && r.tokens) || [];
+    return loadCC().then(function (conv) { gotTranscript2(tokens, info, conv); });
+  }
+  function gotTranscript2(tokens, info, conv) {
+    var utts = buildUtts(tokens);
+    if (conv) utts.forEach(function (u) { if (u.lang === 'zh') u.text = conv(u.text).replace(/發佈/g, '發布'); });
     if (!utts.length) { $('#asrNote').textContent = '沒有辨識到講話的聲音。'; return; }
-    var dur = 0; words.forEach(function (w) { if (w.end > dur) dur = w.end; });
-    if (r.audio_duration_secs) dur = r.audio_duration_secs;
+    var dur = 0; tokens.forEach(function (t) { if (t.end_ms / 1000 > dur) dur = t.end_ms / 1000; });
+    if (info && info.audio_duration_ms) dur = info.audio_duration_ms / 1000;
     if (m.audioDur && m.audioDur > dur) dur = m.audioDur;
-    m.cost.asr += asrCost(dur, kt);
+    m.cost.asr += asrCost(dur);
     m.utts = utts;
-    m.lang_detected = r.language_code || '';
-    var names = (r && r.speaker_names) || {};
+    var lc = {}; tokens.forEach(function (t) { if (t.language) lc[t.language] = (lc[t.language] || 0) + 1; });
+    m.lang_detected = Object.keys(lc).sort(function (a, b) { return lc[b] - lc[a]; })[0] || '';
     var order = [], spk = {};
     utts.forEach(function (u) { if (!spk[u.spk]) { spk[u.spk] = { name: '', side: '' }; order.push(u.spk); } });
-    order.forEach(function (id) {
-      var nm = names[id];
-      if (nm && !/^(speaker|講者|unknown)/i.test(nm)) { spk[id].name = String(nm).slice(0, 30); spk[id].guess = true; }
-    });
     m.spk = spk; m.order = order;
     autoSides();
     save(true);
-    $('#asrNote').textContent = '轉好了：' + order.length + ' 位講者、' + utts.length + ' 段話。這次轉文字約 ' + money(asrCost(dur, kt)) + '。';
+    $('#asrNote').textContent = '轉好了：' + order.length + ' 位講者、' + utts.length + ' 段話。這次轉文字約 ' + money(asrCost(dur)) + '。';
     renderAll();
     $('#s3').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
-  // 把一個個字接成「一個人講的一段話」
-  function buildUtts(words) {
+  // 把 Soniox 的一個個字接成「一個人講的一段話」（字本身帶空格，直接接起來）
+  function buildUtts(tokens) {
     var out = [], cur = null;
-    words.forEach(function (w) {
-      if (!w || w.type === 'audio_event') return;
-      if (w.type === 'spacing') { if (cur) cur.text += w.text || ' '; return; }
-      var sp = w.speaker_id || 'speaker_0', s = +w.start || 0, e = +w.end || s;
+    tokens.forEach(function (w) {
+      if (!w || !w.text) return;
+      var sp = 'S' + (w.speaker || '1'), s = (+w.start_ms || 0) / 1000, e = (+w.end_ms || +w.start_ms || 0) / 1000;
       var brk = !cur || cur.spk !== sp || s - cur.e > 2.5 || (cur.e - cur.s > 90 && /[。．？！.?!]\s*$/.test(cur.text));
-      if (brk) { if (cur) out.push(cur); cur = { s: s, e: e, spk: sp, text: w.text || '' }; }
-      else { cur.text += w.text || ''; cur.e = e; }
+      if (brk) { if (cur) out.push(cur); cur = { s: s, e: e, spk: sp, text: w.text.replace(/^\s+/, ''), lc: {} }; }
+      else { cur.text += w.text; cur.e = e; }
+      if (w.language) cur.lc[w.language] = (cur.lc[w.language] || 0) + w.text.length;
     });
     if (cur) out.push(cur);
-    return out.map(function (u) { u.text = u.text.replace(/\s+/g, ' ').trim(); u.s = Math.round(u.s * 10) / 10; u.e = Math.round(u.e * 10) / 10; return u; }).filter(function (u) { return u.text; });
+    return out.map(function (u) { var lc = u.lc || {}; delete u.lc; u.lang = Object.keys(lc).sort(function (a, b) { return lc[b] - lc[a]; })[0] || ''; u.text = u.text.replace(/\s+/g, ' ').trim(); u.s = Math.round(u.s * 10) / 10; u.e = Math.round(u.e * 10) / 10; return u; }).filter(function (u) { return u.text; });
   }
 
   /* ---------- 誰是誰 ---------- */
@@ -646,7 +685,7 @@
         '<input type="text" class="nm" list="pplList" placeholder="名字" value="' + esc(sp.name || '') + '">' +
         '<select class="sd">' + opts + '</select>' +
         '<span class="stat">講了 ' + durText(x.sec) + '・' + x.n + ' 段' + '</span></div>' +
-        (sp.guess ? '<div class="guess">名字是 ElevenLabs 從對話裡猜的，請確認</div>' : '') +
+        (sp.guess ? '<div class="guess">名字是從對話裡猜的，請確認</div>' : '') +
         '<div class="smp">' + smp.map(function (u) {
           var t = u.text.length > 90 ? u.text.slice(0, 90) + '…' : u.text;
           return '<div><button type="button" class="pl" data-s="' + u.s + '" data-l="' + Math.min(10, u.e - u.s + 0.5) + '">▶ ' + hms(u.s).replace(/^00:/, '') + '</button><span>' + esc(t) + '</span></div>';
@@ -926,7 +965,7 @@
     if (rec.on) parts.push('● 錄音中 ' + hms((Date.now() - rec.t0) / 1000));
     else if (asr.on) parts.push('轉文字中…');
     else if (gen.on) parts.push('整理紀錄中…');
-    if (!ekey()) parts.push('還沒填 ElevenLabs 金鑰（按「設定」）');
+    if (!skey()) parts.push('還沒填 Soniox 金鑰（按「設定」）');
     var c = m && m.cost ? m.cost : { asr: 0, claude: 0 };
     if (c.asr || c.claude) parts.push('這場：轉文字 ' + money(c.asr) + '・整理 ' + money(c.claude) + '・合計 ' + money(c.asr + c.claude));
     else if (!parts.length) parts.push('先錄音或上傳錄音檔');
@@ -941,23 +980,14 @@
   }
 
   /* ---------- 測試金鑰 ---------- */
-  function silentWav() {
-    var n = 16000, b = new ArrayBuffer(44 + n * 2), v = new DataView(b);
-    var w = function (o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
-    return new Blob([b], { type: 'audio/wav' });
-  }
-  $('#ekeyTest').addEventListener('click', function () {
-    var msg = $('#ekeyMsg');
-    var typed = $('#ekey').value.trim(); if (typed) { store(LS + 'ekey', typed.replace(/\s+/g, '')); paintE(); }
-    if (!ekey()) { msg.textContent = '先貼上金鑰。'; return; }
-    msg.textContent = '測試中…（送 1 秒的無聲錄音，費用不到 0.0001 美元）';
-    var fd = new FormData(); fd.append('model_id', EL_MODEL); fd.append('file', silentWav(), 'test.wav');
-    elPost(fd).then(function () { msg.textContent = '✓ ElevenLabs 金鑰可以用。'; }, function (e) {
-      // 400／422 是測試錄音太短之類，表示金鑰本身有被接受
-      msg.textContent = (e.status === 400 || e.status === 422) ? '✓ ElevenLabs 金鑰可以用。' : '✗ ' + e.message;
-    });
+  $('#skeyTest').addEventListener('click', function () {
+    var msg = $('#skeyMsg');
+    var typed = $('#skey').value.trim(); if (typed) { store(SKEY, typed.replace(/\s+/g, '')); paintS(); }
+    if (!skey()) { msg.textContent = '先貼上金鑰。'; return; }
+    msg.textContent = '測試中…（只查檔案清單，不收費）';
+    fetch(SX_API + '/files?limit=1', { headers: { Authorization: 'Bearer ' + skey() } }).then(function (r) {
+      msg.textContent = r.ok ? '✓ Soniox 金鑰可以用。' : '✗ ' + sxErr(r.status, null);
+    }, function () { msg.textContent = '✗ ' + sxErr(0); });
   });
   $('#ckeyTest').addEventListener('click', function () {
     var msg = $('#ckeyMsg');
@@ -970,12 +1000,12 @@
   });
 
   /* ---------- 開始 ---------- */
-  var paintE = keyUI('ekey'), paintC = keyUI('ckey');
+  var paintS = keyUI('skey'), paintC = keyUI('ckey');
   setSrc(srcMode);
   var curId = load(LS + 'cur', '');
   openMeeting(curId);
-  if (!ekey()) {
-    var b = banner('第一次用：請先按右上角「設定」，貼上你自己的 <b>ElevenLabs</b> API 金鑰（分講者、轉文字）。' +
+  if (!skey()) {
+    var b = banner('第一次用：請先按右上角「設定」，貼上你自己的 <b>Soniox</b> API 金鑰（分講者、轉文字；和「開會即時翻譯」共用同一把）。' +
       (ckey() ? '<br>Claude 金鑰已經在「開會即時翻譯」存過了，會直接用同一把。' : '<br><b>Claude</b> 金鑰可填可不填：不填的話，轉好文字後按「複製給 Claude」，貼到 claude.ai 整理。') +
       '<br><button type="button" id="goSetup" class="primary">打開設定</button>');
     b.querySelector('#goSetup').onclick = function () { banner(''); openSetup(); };
