@@ -112,10 +112,15 @@
     clearTimeout(saveT);
     var go = function () {
       var hist = loadJSON(LS + 'hist', []).filter(function (x) { return x.id !== m.id; });
-      var empty = !m.title && !m.people && !m.utts.length && !m.minutes;
+      // v4：只有錄音、還沒填表也要存，不然重開後找不到這段錄音（品質檢查第 13 項）
+      var empty = !m.title && !m.people && !m.utts.length && !m.minutes && !m.audioName;
       if (!empty) hist.unshift(m);
       hist = hist.slice(0, 20);
-      while (!store(LS + 'hist', hist) && hist.length > 1) hist.pop();
+      // v4：瀏覽器空間不夠時說出來，不再默默刪掉（品質檢查第 14 項）
+      var n0 = hist.length, ok = store(LS + 'hist', hist);
+      while (!ok && hist.length > 1) { hist.pop(); ok = store(LS + 'hist', hist); }
+      if (!ok) { if (!save.warned) { save.warned = true; toast('瀏覽器空間滿了，這場會議存不進去。請先按「複製逐字稿」或下載，再刪掉一些舊會議', 9000); } }
+      else if (hist.length < n0) toast('瀏覽器空間不夠，刪掉了最舊的 ' + (n0 - hist.length) + ' 場會議紀錄', 7000);
       store(LS + 'cur', m.id);
     };
     if (now) go(); else saveT = setTimeout(go, 400);
@@ -125,14 +130,16 @@
     var x = null;
     for (var i = 0; i < hist.length; i++) if (hist[i].id === id) x = hist[i];
     m = x || newMeeting();
+    if (!x && id) m.id = id;   // v4：清單裡找不到也沿用原本的 id，才找得到這場的錄音（品質檢查第 13 項）
     if (!m.cost) m.cost = { asr: 0, claude: 0 };
     if (!m.order) m.order = Object.keys(m.spk || {});
     fillForm();
     clearAudio(true);
-    idb('audio', 'readonly', function (s) { return s.get(m.id); }).then(function (a) {
+    var p = idb('audio', 'readonly', function (s) { return s.get(m.id); }).then(function (a) {
       if (a && a.blob && m.id === id) showAudio(a.blob, a.name, a.dur, true);
     }).catch(function () {});
     renderAll();
+    return p;
   }
 
   /* ---------- 會議資料表單 ---------- */
@@ -147,7 +154,7 @@
   }
   [['mTitle', 'title'], ['mDate', 'date'], ['mPeople', 'people'], ['mTerms', 'terms'], ['mLang', 'lang'], ['mCount', 'count']].forEach(function (p) {
     var el = $('#' + p[0]);
-    var on = function () { m[p[1]] = el.value; save(); if (p[1] === 'people') { autoSides(); renderSpk(); } if (p[1] === 'terms') estimate(); };
+    var on = function () { m[p[1]] = el.value; save(); if (p[1] === 'people') { autoSides(); renderSpkSoon(); } if (p[1] === 'terms') estimate(); };
     el.addEventListener('input', on); el.addEventListener('change', on);
   });
   $('#minutes').addEventListener('input', function () { m.minutes = $('#minutes').value; save(); });
@@ -241,22 +248,41 @@
     if (st.blob && !m.utts.length) {
       if (!confirmReplace()) return;
     }
+    // v4：這場已經轉好文字，新錄音開一場新的會議，免得蓋掉這場的錄音（品質檢查第 15 項）
+    if (m.utts.length) { startNew(); toast('這場已經轉好文字，新的錄音放在一場新的會議'); }
     $('#recBtn').disabled = true;
+    var gotS = null, gotCtx = null;
     getStreams().then(function (streams) {
+      gotS = streams;
       var Ctx = window.AudioContext || window.webkitAudioContext;
-      var ctx = new Ctx(), dest = ctx.createMediaStreamDestination(), an = ctx.createAnalyser();
+      var ctx = new Ctx(), dest = null, an = ctx.createAnalyser();
+      gotCtx = ctx;
       an.fftSize = 1024;
+      var withTracks = streams.filter(function (s) { return s.getAudioTracks().length; });
+      // v4：只有一個聲音來源（實體會議的麥克風）時直接錄它，AudioContext 只用來畫音量。
+      // 兩個來源（電腦聲音＋麥克風）才要混音（品質檢查第 21 項：iPhone 的 AudioContext 可能一直暫停，錄成無聲）
+      if (withTracks.length > 1) dest = ctx.createMediaStreamDestination();
+      withTracks.forEach(function (s) {
+        var node = ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks()));
+        if (dest) node.connect(dest);
+        node.connect(an);
+      });
       streams.forEach(function (s) {
-        var tr = s.getAudioTracks();
-        if (!tr.length) return;
-        var node = ctx.createMediaStreamSource(new MediaStream(tr));
-        node.connect(dest); node.connect(an);
         s.getTracks().forEach(function (t) { t.onended = function () { if (rec.on && (srcMode === 'screen' ? s === streams[0] : true)) stopRec(); }; });
       });
+      var recStream = dest ? dest.stream : new MediaStream(withTracks.length ? withTracks[0].getAudioTracks() : []);
+      // 來電、切 App 時 AudioContext 會被暫停；回來時接著跑（混音時才會影響錄音）
+      ctx.onstatechange = function () {
+        if (!rec.on) return;
+        if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+          try { ctx.resume(); } catch (e) {}
+          if (dest) toast('錄音被系統暫停了一下（例如來電），回到這裡會接著錄', 5000);
+        }
+      };
       rec.mime = pickMime();
       var opt = { audioBitsPerSecond: 64000 }; if (rec.mime) opt.mimeType = rec.mime;
       var mr;
-      try { mr = new MediaRecorder(dest.stream, opt); } catch (e) { mr = new MediaRecorder(dest.stream); }
+      try { mr = new MediaRecorder(recStream, opt); } catch (e) { mr = new MediaRecorder(recStream); }
       rec.mime = mr.mimeType || rec.mime || 'audio/webm';
       rec.mr = mr; rec.ctx = ctx; rec.streams = streams; rec.an = an; rec.chunks = []; rec.recId = 'r' + Date.now(); rec.n = 0;
       var meta = { recId: rec.recId, mime: rec.mime, srcMode: srcMode, t0: Date.now(), mid: m.id };
@@ -277,6 +303,9 @@
       updateStatus();
     }).catch(function (e) {
       $('#recBtn').disabled = false;
+      // v4：錄音沒能開始時，把已經打開的麥克風、螢幕分享、聲音元件都關掉（品質檢查第 18 項）
+      if (gotS && !rec.on) gotS.forEach(function (x) { x.getTracks().forEach(function (t) { t.onended = null; t.stop(); }); });
+      if (gotCtx && !rec.on) { try { gotCtx.close(); } catch (er) {} }
       var n = e && e.name;
       if (e && e.message === 'no-share-audio') toast('沒有分享到聲音。請再按一次，分享時記得勾選「分享系統音訊」或「分享分頁音訊」', 7000);
       else if (n === 'NotAllowedError') toast(srcMode === 'screen' ? '沒有允許分享畫面，所以沒開始錄' : '沒有允許使用麥克風。請到瀏覽器設定允許這個網站用麥克風', 6000);
@@ -300,7 +329,7 @@
   function stopRec() {
     if (!rec.on) return;
     rec.on = false;
-    try { if (rec.mr.state !== 'inactive') rec.mr.stop(); } catch (e) { finishRec(); }
+    try { if (rec.mr.state !== 'inactive') rec.mr.stop(); else finishRec(); } catch (e) { finishRec(); }   // v4：錄音器已經停了也要收尾，按鈕才不會卡住
   }
   function finishRec() {
     clearInterval(rec.timer);
@@ -316,7 +345,10 @@
     var id = rec.recId;
     if (!blob.size) { toast('沒有錄到聲音'); updateStatus(); return; }
     var name = '會議錄音-' + stamp() + '.' + extOf(rec.mime);
-    setAudio(blob, name, dur).then(function () { dropChunks(id); });
+    setAudio(blob, name, dur).then(function (ok) {
+      if (ok) dropChunks(id);   // v4：錄音確定存進這台裝置才刪掉邊錄邊存的片段（品質檢查第 20 項）
+      else toast('錄音存不進這台裝置，關掉網頁就會不見。請先按「下載錄音檔」存起來', 10000);
+    });
   }
   function dropChunks(recId) {
     return idbAll('chunks').then(function (all) {
@@ -338,18 +370,25 @@
       b.querySelector('#lfUse').onclick = function () {
         banner('');
         var blob = new Blob(parts.map(function (p) { return p.blob; }), { type: parts[0].mime });
-        var go = function () { setAudio(blob, '會議錄音-接回.' + extOf(parts[0].mime), parts.length * 10).then(function () { dropChunks(); }); };
+        // v4：只刪這一段的片段；換會議時等它真的打開再放錄音（品質檢查第 28 項）
+        var go = function () { setAudio(blob, '會議錄音-接回.' + extOf(parts[0].mime), parts.length * 10).then(function (ok) { if (ok) dropChunks(id); else toast('錄音存不進這台裝置，請先按「下載錄音檔」存起來', 10000); }); };
         if (parts[0].mid && parts[0].mid !== m.id) {
           var hist = loadJSON(LS + 'hist', []);
-          if (hist.some(function (x) { return x.id === parts[0].mid; })) { openMeeting(parts[0].mid); setTimeout(go, 300); return; }
+          if (hist.some(function (x) { return x.id === parts[0].mid; })) { openMeeting(parts[0].mid).then(go); return; }
         }
         go();
       };
       var del = b.querySelector('#lfDel');
-      twice(del, '確定刪掉', function () { banner(''); dropChunks(); });
+      twice(del, '確定刪掉', function () { banner(''); dropChunks(id); });
     }).catch(function () {});
   }
   $('#recBtn').addEventListener('click', function () { if (rec.on) stopRec(); else startRec(); });
+  // v4：切出網頁再回來時，錄音或轉文字中就重新讓螢幕保持亮著（品質檢查第 19 項；瀏覽器切到背景會自動放掉）
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+    if (rec.on) navigator.wakeLock.request('screen').then(function (w) { rec.wake = w; }).catch(function () {});
+    else if (asr.on) navigator.wakeLock.request('screen').then(function (w) { asr.wake = w; }).catch(function () {});
+  });
   window.addEventListener('beforeunload', function (e) { if (rec.on || asr.on || gen.on) { e.preventDefault(); e.returnValue = ''; } });
 
   /* ---------- 錄音檔 ---------- */
@@ -362,14 +401,18 @@
     m.audioName = name; m.audioDur = dur || 0;
     showAudio(blob, name, dur);
     save(true);
+    // v4：超過 200 MB 的檔案（例如影片）不存進這台裝置，免得手機空間不夠（品質檢查第 27 項）；回傳有沒有存成功（第 20 項）
+    if (blob.size > 200 * 1048576) { toast('這個檔案很大，沒有存進這台裝置。轉好文字前請不要關網頁', 8000); return Promise.resolve(false); }
     // 刪掉比較舊的錄音，只留最近 3 場，免得手機空間被吃光
-    return idb('audio', 'readwrite', function (s) { s.put({ blob: blob, name: name, dur: dur || 0, t: Date.now() }, m.id); }).then(function () {
-      return idbAll('audio');
-    }).then(function (all) {
-      all.sort(function (a, b) { return (b.value.t || 0) - (a.value.t || 0); });
-      var old = all.slice(3);
-      if (old.length) return idb('audio', 'readwrite', function (s) { old.forEach(function (x) { s.delete(x.key); }); });
-    }).catch(function () {});
+    var mid = m.id;
+    return idb('audio', 'readwrite', function (s) { s.put({ blob: blob, name: name, dur: dur || 0, t: Date.now() }, mid); }).then(function () {
+      idbAll('audio').then(function (all) {
+        all.sort(function (a, b) { return (b.value.t || 0) - (a.value.t || 0); });
+        var old = all.slice(3);
+        if (old.length) return idb('audio', 'readwrite', function (s) { old.forEach(function (x) { s.delete(x.key); }); });
+      }).catch(function () {});
+      return true;
+    }, function () { return false; });
   }
   function showAudio(blob, name, dur, quiet) {
     st.blob = blob;
@@ -408,6 +451,7 @@
     var f = this.files && this.files[0];
     this.value = '';
     if (!f) return;
+    if (asr.on || rec.on) { toast('錄音或轉文字中，等一下再換檔案'); return; }   // v4：品質檢查第 16 項
     if (st.blob && !m.utts.length && !confirmReplace()) return;
     if (m.utts.length) { startNew(); }
     setAudio(f, f.name, 0);
@@ -475,7 +519,10 @@
   $('#cmodel').value = cmodel();
   $('#cmodel').addEventListener('change', function () { store(LS + 'cmodel', $('#cmodel').value); updateStatus(); });
   $('#sides').value = sides().join('\n');
-  $('#sides').addEventListener('input', function () { store(LS + 'sides', $('#sides').value); renderSpk(); });
+  $('#sides').addEventListener('input', function () { store(LS + 'sides', $('#sides').value); renderSpkSoon(); });
+  // v4：打字時不要每個字都重建所有講者選單，停 0.4 秒再畫（第 30 項：兩小時會議在 iPhone 上會卡）
+  var spkT = null;
+  function renderSpkSoon() { clearTimeout(spkT); spkT = setTimeout(renderSpk, 400); }
 
   /* ---------- Soniox 錄音檔辨識：上傳 → 建立工作 → 等它做完 → 拿逐字稿 → 刪掉雲端的檔案 ---------- */
   var asr = { on: false, xhr: null, t0: 0, timer: null, cancel: false, pollT: null };
@@ -559,8 +606,8 @@
       updateStatus();
     };
     asr.timer = setInterval(show, 1000); show();
-    var w = null;
-    if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (x) { w = x; }).catch(function () {});
+    asr.wake = null;
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (x) { asr.wake = x; }).catch(function () {});
     var b = st.blob, nm = m.audioName || ('audio.' + extOf(b.type || ''));
     var fd = new FormData(); fd.append('file', b, nm);
     var create = function (withTerms) {
@@ -602,12 +649,23 @@
     }).then(function () {
       sxCleanup(tid, fid);
       clearInterval(asr.timer); clearTimeout(asr.pollT); asr.on = false; asr.xhr = null;
-      if (w) { try { w.release(); } catch (e) {} }
+      if (asr.wake) { try { asr.wake.release(); } catch (e) {} asr.wake = null; }
       btn.textContent = '分出講者並轉成文字'; btn.classList.add('primary');
       updateStatus();
     });
   }
-  $('#asrBtn').addEventListener('click', runAsr);
+  // v4：已經轉好文字時要按兩次，會重新收費、講者名字要重填（品質檢查第 17 項）
+  var asrArmed = 0;
+  $('#asrBtn').addEventListener('click', function () {
+    var btn = $('#asrBtn');
+    if (!asr.on && m.utts.length && Date.now() - asrArmed > 4000) {
+      asrArmed = Date.now(); btn.classList.add('sure'); btn.textContent = '會重新收費、講者名字要重填，再按一次';
+      setTimeout(function () { if (!asr.on) { btn.classList.remove('sure'); btn.textContent = '分出講者並轉成文字'; } }, 4000);
+      return;
+    }
+    asrArmed = 0; btn.classList.remove('sure');
+    runAsr();
+  });
 
   // Soniox 的中文是簡體：講中文的段落轉成台灣繁體，只換字形不換用詞（和「開會即時翻譯」一樣）；日文的漢字不動
   var ccP = null;
@@ -628,7 +686,11 @@
   function gotTranscript2(tokens, info, conv) {
     var utts = buildUtts(tokens);
     if (conv) utts.forEach(function (u) { if (u.lang === 'zh') u.text = conv(u.text).replace(/發佈/g, '發布'); });
-    if (!utts.length) { $('#asrNote').textContent = '沒有辨識到講話的聲音。'; return; }
+    if (!utts.length) {   // v4：沒辨識到講話也照樣收費，記進費用（品質檢查第 26 項）
+      var d0 = (info && info.audio_duration_ms) ? info.audio_duration_ms / 1000 : (m.audioDur || 0);
+      m.cost.asr += asrCost(d0); save(true); updateStatus();
+      $('#asrNote').textContent = '沒有辨識到講話的聲音。這次轉文字約 ' + money(asrCost(d0)) + '。'; return;
+    }
     var dur = 0; tokens.forEach(function (t) { if (t.end_ms / 1000 > dur) dur = t.end_ms / 1000; });
     if (info && info.audio_duration_ms) dur = info.audio_duration_ms / 1000;
     if (m.audioDur && m.audioDur > dur) dur = m.audioDur;
@@ -779,6 +841,7 @@
     if (e && e.message === 'sdk-load') return 'Claude 元件下載失敗，請檢查網路後重新整理';
     if (e && e.refusal) return 'Claude 沒有整理這份內容';
     var is = function (k) { return A && typeof A[k] === 'function' && e instanceof A[k]; };
+    if (e && e.status === 413) return '逐字稿太長，Claude 一次收不下。可以按「複製給 Claude」分段貼到 claude.ai 整理';   // v4：第 29 項
     if (A) {
       if (is('AuthenticationError')) return 'Claude 金鑰不對，請到「設定」重新貼上';
       if (is('PermissionDeniedError')) return '這把 Claude 金鑰沒有權限使用這個模型';
@@ -792,8 +855,10 @@
   }
   function usageCost(msg, model) {
     var u = msg && msg.usage; if (!u) return 0;
-    var pr = CLAUDE_PRICE[msg.model] || CLAUDE_PRICE[model] || CLAUDE_PRICE['claude-sonnet-5-5'];
     var inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    var md = CLAUDE_PRICE[msg.model] ? msg.model : model;
+    var pr = CLAUDE_PRICE[md] || CLAUDE_PRICE['claude-sonnet-5-5'];
+    if ((md || '').indexOf('claude-haiku-5-5') === 0 && inT > 100000) pr = [0.50, 2.50];   // v4：Haiku 超過 10 萬 token 單價較高（品質檢查第 6 項）
     return (inT * pr[0] + (u.output_tokens || 0) * pr[1]) / 1e6;
   }
   function sysPrompt() {
@@ -826,18 +891,20 @@
       (unnamed ? '\n注意：有 ' + unnamed + ' 位講者沒有標名字。' : '');
     return '<會議資料>\n' + info + '\n</會議資料>\n\n<逐字稿>\n' + transcriptText() + '\n</逐字稿>\n\n請依照格式整理成會議紀錄，只輸出紀錄本身。';
   }
-  var gen = { on: false, stream: null };
+  var gen = { on: false, stream: null, stop: false };
   function runGen() {
-    if (gen.on) { try { gen.stream.abort(); } catch (e) {} return; }
+    // v4：太早按停止（Claude 元件還在下載）也停得下來（品質檢查第 23 項）
+    if (gen.on) { gen.stop = true; try { if (gen.stream) gen.stream.abort(); } catch (e) {} return; }
     if (!m.utts.length) { toast('先轉成文字'); return; }
     if (!ckey()) { openSetup(); $('#ckeyMsg').textContent = '先貼上你自己的 Claude 金鑰，才能在網頁裡整理。沒有金鑰也可以關掉設定，按「複製給 Claude」。'; return; }
     var user = userMsg();
     var model = cmodel();
-    gen.on = true;
+    gen.on = true; gen.stop = false;
     var btn = $('#genBtn'); btn.textContent = '停止'; btn.classList.remove('primary');
-    var ta = $('#minutes'); ta.value = ''; var t0 = Date.now();
+    var ta = $('#minutes'), old = ta.value || m.minutes || ''; ta.value = ''; var t0 = Date.now();   // v4：記住舊紀錄，停止或出錯時可以還原（第 24 項）
     $('#genNote').textContent = 'Claude（' + MODELS[model] + '）整理中…';
     getClient().then(function (c) {
+      if (gen.stop) { var ab = new Error('stopped'); ab.stopped = true; throw ab; }
       var params = { model: model, max_tokens: 16000, output_config: { effort: 'medium' }, system: sysPrompt(), messages: [{ role: 'user', content: user }] };
       var s;
       if (model === 'claude-sonnet-5-5') { params.betas = ['server-side-fallback-2026-07-01']; params.fallbacks = 'default'; s = c.beta.messages.stream(params); }
@@ -854,13 +921,24 @@
         var out = msg.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('').trim();
         out = out.replace(/^\s*#+\s*/gm, '').replace(/\*\*/g, '');
         ta.value = out; m.minutes = out; save(true);
-        $('#genNote').textContent = '好了，花了 ' + durText(Math.max(1, (Date.now() - t0) / 1000)) + '，這次約 ' + money(cost) + (msg.stop_reason === 'max_tokens' ? '。紀錄太長被截斷了，可以改用 Sonnet 或分段整理' : '') + '。可以直接在下面修改。';
+        $('#genNote').textContent = '好了，花了 ' + durText(Math.max(1, (Date.now() - t0) / 1000)) + '，這次約 ' + money(cost) + (msg.stop_reason === 'max_tokens' ? (model === 'claude-sonnet-5-5' ? '。紀錄太長被截斷了，可以分段整理' : '。紀錄太長被截斷了，可以改用 Sonnet 或分段整理') : '') + '。可以直接在下面修改。';   // v4：已經是 Sonnet 就不提 Sonnet（第 29 項）
       });
     }).catch(function (e) {
       var A = window.AnthropicSDK;
-      if (A && typeof A.APIUserAbortError === 'function' && e instanceof A.APIUserAbortError) { $('#genNote').textContent = '已停止。'; m.minutes = ta.value; save(); return; }
+      // v4：停止或出錯時，已經產生的費用照算（第 26 項）；舊紀錄還在，問要不要還原（第 24 項）
+      try { if (gen.stream && gen.stream.currentMessage) { var cm = gen.stream.currentMessage; if (cm && cm.usage) m.cost.claude += usageCost(cm, model); } } catch (er) {}
+      var restore = function () {
+        if (!old) { m.minutes = ta.value; save(); return; }
+        if (!ta.value.trim()) { ta.value = old; return; }
+        var note = $('#genNote'), b2 = document.createElement('button');
+        b2.type = 'button'; b2.textContent = '還原上一版紀錄';
+        b2.onclick = function () { ta.value = old; m.minutes = old; save(true); note.textContent = '已還原上一版。'; };
+        note.appendChild(document.createTextNode(' ')); note.appendChild(b2);
+        m.minutes = ta.value; save();
+      };
+      if (e && e.stopped || (A && typeof A.APIUserAbortError === 'function' && e instanceof A.APIUserAbortError)) { $('#genNote').textContent = '已停止。'; restore(); return; }
       $('#genNote').textContent = claudeErr(e); toast(claudeErr(e), 6000);
-      if (!ta.value && m.minutes) ta.value = m.minutes;
+      if (!ta.value.trim()) ta.value = old; else restore();
     }).then(function () {
       gen.on = false; gen.stream = null;
       btn.textContent = '重新整理一次'; btn.classList.add('primary');

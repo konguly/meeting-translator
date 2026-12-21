@@ -1,4 +1,5 @@
-/* 開會即時翻譯：Chrome 內建語音辨識（Web Speech API）＋ Chrome 內建翻譯（Translator API） */
+/* 開會即時翻譯：聽打用 Chrome 內建語音辨識或 Soniox 串流辨識，翻譯用 Chrome 內建翻譯或 Soniox 串流翻譯；iPhone 一律用 Soniox。
+   畫面選不到、但留著的舊程式：OpenAI 雲端辨識（startCloud…）、Claude 雲端翻譯（claudeTranslate）、sherpa-onnx（startSherpa、shLoad）、中文 Chrome 本機（zhEng、ZH_TAGS）。改程式時小心別誤改。 */
 (function () {
   'use strict';
 
@@ -15,7 +16,7 @@
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   var HAS_TR = typeof self.Translator !== 'undefined';
   var IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  // iPhone：聽打固定用 OpenAI 雲端辨識、翻譯固定用 Claude 雲端翻譯，畫面精簡
+  // iPhone：聽打、翻譯固定用 Soniox（v57），畫面精簡
   if (IS_IOS) document.documentElement.classList.add('ios');
   var SET = IS_IOS ? '設定' : '設定與檢查';
   var MODELS = {
@@ -207,6 +208,18 @@
     sc.src = 'vendor/opencc.js?v=1';
     sc.onload = function () {
       try { cc = { tw: window.OpenCC.Converter({ from: 'cn', to: 'twp' }), twc: window.OpenCC.Converter({ from: 'cn', to: 'tw' }), cn: window.OpenCC.Converter({ from: 'tw', to: 'cn' }) }; } catch (e) {}
+      // v111：OpenCC 還沒載好時定稿的句子可能還是簡體，載好後補轉一次（品質檢查第 10 項）
+      try {
+        if (cc && typeof st !== 'undefined' && st.segs) {
+          var ch = false;
+          st.segs.forEach(function (g) {
+            if (!g.src) return;
+            var z = g.lang === 'zh' ? toTW(g.src, true) : (g.zh ? toTW(g.zh) : g.zh);
+            if (z && z !== g.zh && (g.lang === 'zh' ? (!g.zh || g.zh === g.src) : true)) { g.zh = z; ch = true; renderSeg(g); }
+          });
+          if (ch) save();
+        }
+      } catch (e) {}
     };
     document.head.appendChild(sc);
   })();
@@ -330,11 +343,17 @@
     'claude-sonnet-5-5': [2, 10],
     'claude-sonnet-5': [2, 10]
   };
+  // v111：Haiku 5.5 送去的內容超過 10 萬 token 時，單價變成 $0.50／$2.50（品質檢查第 6 項）
+  function claudePrice(model, inT) {
+    var pr = CLAUDE_PRICE[model] || CLAUDE_PRICE['claude-haiku-5-5'];
+    if ((model || '').indexOf('claude-haiku-5-5') === 0 && inT > 100000) pr = [0.50, 2.50];
+    return pr;
+  }
   var cu = { inTok: 0, outTok: 0, usd: 0, calls: 0 };
   function addClaudeUsage(m, model) {
     var u = m && m.usage; if (!u) return;
-    var pr = CLAUDE_PRICE[m.model] || CLAUDE_PRICE[model] || CLAUDE_PRICE['claude-haiku-5-5'];
     var inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    var pr = claudePrice(CLAUDE_PRICE[m.model] ? m.model : model, inT);
     var outT = u.output_tokens || 0;
     cu.inTok += inT; cu.outTok += outT; cu.calls++;
     cu.usd += (inT * pr[0] + outT * pr[1]) / 1e6;
@@ -686,7 +705,9 @@
      一行裡有好幾句時切開。模型第一次從 Hugging Face 下載約 268 MB（transformers.js 存在瀏覽器的 Cache API），
      之後從快取載入。只在電腦版、Chrome 內建聽打、日文／英文／中文時用；沒載好就照舊用停頓斷句。 */
   var PC_MODEL = 'Horizon-Labs/multilingual-punctuation-truecase-small';
-  var PC_LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+  // v111：transformers.js 改放在自己的 repo（vendor/transformers，3.8.1，Apache-2.0），不再從外部 CDN 載入程式碼。
+  // 外部程式在這個網頁執行時讀得到存在瀏覽器裡的金鑰（品質檢查第 5 項）。模型檔還是從 Hugging Face 下載，但那只是資料，不會執行
+  var PC_LIB = './vendor/transformers/transformers.min.js';
   var PC_MB = 268;
   var pc = { state: 'off', tagger: null, pct: 0, busy: false, again: null, ms: [], cached: false, err: '' };
   // v70：不用勾選，下載過就一直自動啟用（Jason：下載一次按鈕就消失，不用開關、不用刪除）
@@ -718,6 +739,7 @@
     pc.state = 'loading'; pc.pct = 0; pc.err = ''; renderPunct();
     (self.__mtPcLib ? Promise.resolve(self.__mtPcLib) : import(PC_LIB)).then(function (m) {   // __mtPcLib：測試用
       m.env.allowLocalModels = false;
+      try { m.env.backends.onnx.wasm.wasmPaths = new URL('vendor/transformers/', location.href).href; } catch (e) {}   // v111：執行用的 wasm 也用自己的
       // v84：模型改在背景執行緒跑，不卡住網頁（以前在主執行緒，慢的電腦上會擋住 Chrome 送來的字和畫面）
       try { m.env.backends.onnx.wasm.proxy = true; } catch (e) {}
       return m.pipeline('token-classification', PC_MODEL, { dtype: 'q8', device: 'wasm', progress_callback: function (p) {
@@ -1297,8 +1319,8 @@
     };
 
     r.onaudiostart = function () { r._audio = true; asrLog('#' + r._id + ' 開始收音'); };
-    // v77：本機辨識聽到聲音卻一直沒出字（Jason 12/20 中文本機辨識一個字都沒有）：8 秒後改用 Google 雲端辨識
-    // 雲端辨識也一樣：聽到聲音 8 秒都沒出字，就重開一次，再不行在上方說明
+    // v77：本機辨識聽到聲音卻一直沒出字：20 秒後（v94 從 8 秒改成 20 秒）改用 Google 雲端辨識
+    // 雲端辨識不重開（v88），只記在聽打紀錄
     r.onspeechstart = function () {
       asrLog('#' + r._id + ' 聽到聲音');
       if (r._speechT) return;
@@ -1340,6 +1362,8 @@
                   ['joiner.onnx', 'joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx', 1033416],
                   ['tokens.txt', 'tokens.txt', 18626]];
   var sh = { state: '', pct: 0, err: '', p: null, mod: null, rec: null };
+  // v111：v107 起中文不再用 sherpa-onnx，以前下載的 72 MB 模型刪掉（品質檢查第 8 項）
+  try { if (self.caches && caches.delete) caches.delete('mt-sherpa-v1').catch(function () {}); } catch (e) {}
   function shProgress(pct) {
     if (pct === sh.pct) return; sh.pct = pct;
     var e = $('#shState'); if (e) e.textContent = sh.state === 'loading' ? '下載中 ' + pct + '%' : '';
@@ -1787,7 +1811,7 @@
       ws._open = true;
       ws.send(JSON.stringify(sxConfig(lang, key)));
       ws._ready = true;
-      sx.pend.forEach(function (b) { ws.send(b); }); sx.pend = [];
+      sx.pend.forEach(function (b) { ws.send(b); sx.sec += b.byteLength / 2 / CR; }); sx.pend = [];   // v111：斷線時暫存的聲音也算進費用（品質檢查第 7 項）
       updateStatus();
     };
     ws.onmessage = function (ev) {
@@ -2031,8 +2055,13 @@
     if (cl.on) { cutClip(true); cl.lang = st.src; return; }
     var r = st.rec; st.rec = null;
     flushInterim(); finalizeCur();
-    if (r) { try { r.abort(); } catch (e) {} }
-    startRecSoon();
+    // v111：等舊的辨識真的結束（最多 0.8 秒）再開新的，跟 swapRec 一樣（品質檢查第 4 項：換日文、英文時 Chrome 有時收不到音）
+    if (!r || r._ended) { startRecSoon(); return; }
+    var done = false;
+    var go = function () { if (done) return; done = true; if (st.running && !st.rec) startRecSoon(); };
+    r._onEnded = go;
+    try { r.abort(); } catch (e) {}
+    setTimeout(go, 800);
   }
 
   // v78：已經知道這個語言能不能本機辨識就馬上開始；還不知道最多等 0.8 秒，不然先用 Google 雲端
@@ -2225,7 +2254,10 @@
 
   function transcript() {
     return st.segs.filter(function (s) { return s.src; }).map(function (s) {
-      return '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + '] ' + s.src + '\n' + (s.zh || '') + '\n';
+      // v111：中文句只印一次繁體；有分說話者時寫名字（品質檢查第 9 項）
+      var head = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + (s.sp ? ' ' + spName(s.sp) : '') + '] ';
+      if (s.lang === 'zh') return head + (s.zh || toTW(s.src, true)) + '\n';
+      return head + s.src + '\n' + (s.zh || '') + '\n';
     }).join('\n');
   }
   $('#copyBtn').addEventListener('click', function () {
@@ -2630,8 +2662,9 @@
       stream.on('text', function (d) { if (gen !== sum.gen) return; acc += d; sum.text = toTW(acc); $('#sumText').textContent = sum.text; });
       return stream.finalMessage().then(function (m) {
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
-        var u = m.usage || {}, pr = CLAUDE_PRICE[m.model] || CLAUDE_PRICE[model] || CLAUDE_PRICE['claude-haiku-5-5'];
-        var usd = (((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)) * pr[0] + (u.output_tokens || 0) * pr[1]) / 1e6;
+        var u = m.usage || {}, inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+        var pr = claudePrice(CLAUDE_PRICE[m.model] ? m.model : model, inT);
+        var usd = (inT * pr[0] + (u.output_tokens || 0) * pr[1]) / 1e6;
         sum.usd += usd; sum.at = Date.now();
         sum.text = toTW(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('').trim());
         sum.busy = false;
