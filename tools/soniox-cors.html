@@ -1,0 +1,18 @@
+<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>Soniox 瀏覽器連線測試</title>
+<body style="font:15px sans-serif;padding:12px"><h3>Soniox 錄音檔 API 瀏覽器連線測試（用假金鑰，只看擋不擋）</h3><pre id="o"></pre>
+<script>
+const o = document.getElementById('o'), log = t => o.textContent += t + '\n';
+const H = { Authorization: 'Bearer not-a-real-key' };
+async function t(name, url, opt) {
+  try { const r = await fetch(url, opt); let b = ''; try { b = (await r.text()).slice(0, 160); } catch (e) {} log(name + '：讀得到回應 ' + r.status + ' ' + b); }
+  catch (e) { log(name + '：被擋（' + e.message + '）'); }
+}
+(async () => {
+  await t('GET /v1/files', 'https://api.soniox.com/v1/files', { headers: H });
+  const fd = new FormData(); fd.append('file', new Blob([new Uint8Array(1000)], { type: 'audio/wav' }), 'x.wav');
+  await t('POST /v1/files', 'https://api.soniox.com/v1/files', { method: 'POST', headers: H, body: fd });
+  await t('POST /v1/transcriptions', 'https://api.soniox.com/v1/transcriptions', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, H), body: JSON.stringify({ model: 'stt-async-v6', audio_url: 'https://soniox.com/media/examples/coffee_shop.mp3' }) });
+  await t('GET /v1/models', 'https://api.soniox.com/v1/models', { headers: H });
+  log('完成');
+})();
+</script>
