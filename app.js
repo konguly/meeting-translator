@@ -2157,7 +2157,7 @@
     var L = LANGS[st.src].label;
     if (IS_IOS) {   // iPhone：一行就好
       var isx = asrMode() === 'soniox';
-      var miss = [sxKey() ? '' : 'Soniox'].filter(Boolean);
+      var miss = [sxKey() ? '' : 'Soniox', engine() === 'claude' && !claudeKey() ? 'Claude' : ''].filter(Boolean);   // v116：Soniox 聽打＋Claude 翻譯時兩把金鑰都要
       var a = cl.sentSec / 60 * OA_PRICE + sxAsrUsd(), tr = sxTrUsd() + cu.usd, s = (st.running ? '正在聽' : '') + L + '｜';
       if (miss.length) s += '還沒填 ' + miss.join('、') + ' 金鑰';
       else if (!cl.sentSec && !sx.sec && !cu.calls) s += st.running ? '等對方講話' : '按開始';
