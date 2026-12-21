@@ -368,7 +368,8 @@
   var finalsQ = [], inflight = 0;
   function maxInflight() { return engine() === 'claude' ? 3 : 1; }
   function nextJob() {
-    if (finalsQ.length) { var s = finalsQ.shift(); return { seg: s, text: s.src, final: true }; }
+    while (finalsQ.length) { var s = finalsQ.shift(); if (s.eng !== 'soniox') return { seg: s, text: s.src, final: true }; }   // v110：要給 Soniox 翻的句子由 Soniox 送回譯文
+    if (engine() === 'soniox') return null;
     var c = st.cur;
     if (!c || !c.dirty || !c.src || c.src === c.zhFor || c.busy) return null;
     // 暫時翻譯：Haiku 最快每 2 秒一次，Sonnet 比較貴，最快每 5 秒一次；Chrome 內建每 1.5 秒（v47）
@@ -381,7 +382,7 @@
     return { seg: c, text: c.src, final: false };
   }
   function pump() {
-    if (engine() === 'soniox') { finalsQ = []; return; }   // 譯文由 Soniox 直接送回來
+    // v110：以前用 Soniox 翻譯時整個 finalsQ 直接清掉，還在等 Chrome 翻的句子永遠是「…」（品質檢查第 2 項）。現在只跳過要給 Soniox 翻的句子
     while (inflight < maxInflight()) {
       var job = nextJob();
       if (!job) return;
@@ -390,7 +391,7 @@
   }
   function runJob(job) {
     inflight++;
-    var seg = job.seg, eng = engine();
+    var seg = job.seg, eng = job.final && seg.eng ? seg.eng : engine();
     if (!job.final) seg.busy = true;
     // 定稿翻譯：這句後來又接了字（重翻）時，舊的結果不要用
     var ok = function () { return job.final ? seg.src === job.text : !seg.final; };
@@ -1075,8 +1076,9 @@
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
     if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c), true); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
     renderSeg(c);
+    c.eng = sxTr() ? 'soniox' : 'chrome';   // v110：記住這句定稿時用哪種翻譯，換語言、換翻譯方式後才不會錯
     finalsQ.push(c);
-    if (sxTr()) sx.tq.push(c);
+    if (c.eng === 'soniox') sx.tq.push(c);
     pump();
   }
   setInterval(function () {
@@ -2156,6 +2158,12 @@
   function setSrc(lang, fromUser) {
     if (!LANGS[lang]) return;
     var changed = lang !== st.src, asr0 = asrMode(), eng0 = engine();
+    // v110：換語言前，先用舊語言的設定把講到一半的句子定稿（品質檢查第 1 項：以前先換語言才定稿，翻譯方式用錯，譯文往後錯一句）
+    if (changed && st.running) {
+      if (sx.on) sxFlush(true, true); else if (!cl.on) { flushInterim(); finalizeCur(); }
+      // 等 Soniox 譯文的句子，連線換掉後就等不到了：有 Chrome 內建翻譯就交給它翻
+      if (sx.tq.length && HAS_TR && !IS_IOS) { sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'chrome'; finalsQ.push(t); } }); sx.tq = []; sx.tnf = ''; pump(); }
+    }
     st.src = lang; store('src', lang);
     // v109：每種語言有自己的聽打、翻譯設定；換語言時聽打方式不同，就停掉再用新的方式開始
     if (changed) {
@@ -2244,6 +2252,7 @@
     }
     clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
     st.segs = []; st.cur = null; finalsQ = []; lastPiece = { text: '', at: 0 };
+    sx.tq = []; sx.tnf = ''; st.icut = '';   // v110：Soniox 還在等譯文的舊句子也清掉，新句子才不會拿到舊句子的譯文（品質檢查第 3 項）
     store('log', []); store('spk', '{}');
     sum.gen++; sum.busy = false; sum.text = ''; sum.usd = 0; sum.at = 0; $('#sumText').textContent = ''; $('#sumBox').hidden = true;   // v64：會後摘要也一起清掉（Jason 12/20）
     showEmpty(); toast('已清除');
@@ -2364,7 +2373,7 @@
     e = 'chrome'; lstore('engine', e);
     if (wasSx) {
       // 還沒翻好的句子交給新的翻譯方式；重新連線，不再請 Soniox 翻（省錢）
-      sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; finalsQ.push(t); } });
+      sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'chrome'; finalsQ.push(t); } });
       sx.tq = []; sx.tnf = '';
       if (sx.on) sxSwitchLang();
     }
