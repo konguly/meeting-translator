@@ -1384,7 +1384,7 @@
           files.forEach(function (f) { mod.FS_createDataFile('/', f[0], f[1], true, true, true); });
           sh.mod = mod;
           sh.rec = lib.createOnlineRecognizer(mod, { modelConfig: { debug: 0 } });
-          sh.state = 'ready'; shProgress(100);
+          sh.state = 'ready'; sh.pct = -1; shProgress(100);   // v106：一定要更新一次，旁邊的「下載中 100%」才會拿掉
           asrLog('sherpa-onnx：可以用了（共 ' + Math.round((Date.now() - t0) / 1000) + ' 秒）');
           renderChecks();
           return sh.rec;
