@@ -1,6 +1,6 @@
 /* 開會即時翻譯：聽打一律用 Soniox 串流辨識；日文、英文、混講用 Claude 雲端翻譯（v118 拿掉 Soniox 串流翻譯），中文只聽打。
    v117 拿掉 Chrome 內建語音辨識、Chrome 內建翻譯、補標點小模型、sherpa-onnx。畫面選不到、但留著的舊程式：OpenAI 雲端辨識（startCloud…）。
-   斷句的舊規則（看句尾、停頓、英文開頭字）大多是給 Chrome 聽打用的，現在只在 Soniox 沒給句尾時當備援。改程式時小心別誤改。 */
+   v119 斷句只剩 Soniox 用的規則（見「斷句」那段）。改程式時小心別誤改。 */
 (function () {
   'use strict';
 
@@ -29,12 +29,9 @@
   var st = {
     src: load('src', 'ja'),
     running: false,
-    rec: null,
     segs: [],
     cur: null,
     nextId: 1,
-    quickEnds: 0,
-    lastStart: 0,
     wake: null
   };
   if (!LANGS[st.src]) st.src = 'ja';
@@ -468,7 +465,7 @@
     var sp = segSp(s);
     s.srcEl.querySelector('.meta').textContent = sp ? spName(sp) : hhmmss(s.t);
     var wait = s === st.cur && cl.pendingN > 0;
-    s.srcEl.querySelector('.tx').textContent = wait ? (s.src ? s.src + ' 🎧…' : '🎧 辨識中…') : punctSrc(s);
+    s.srcEl.querySelector('.tx').textContent = wait ? (s.src ? s.src + ' 🎧…' : '🎧 辨識中…') : srcText(s);
     var zh = s.zhEl, cls = 'ln', h0 = zh.offsetHeight;
     if (s.err) { zh.textContent = s.err; cls += ' wait'; }
     else if (s.zh) { zh.textContent = s.zh + (s.final && !s.done ? ' …' : ''); }
@@ -490,148 +487,44 @@
     zhPane.innerHTML = '<div class="pad"></div><div class="empty">' + (st.src === 'zh' ? '按 <span class="nw">🎤 開始</span><br>繁體中文逐字稿會出現在這裡' : '中文翻譯會出現在這裡') + '</div>';
   }
 
-  /* ---------- 斷句：看句尾才定稿 ----------
-     辨識給的一段字先放進「這一句」（st.cur），講到句尾（。？！、です／ます結尾、英文句號）才定稿送翻譯；
-     沒有句尾的話，停頓超過 holdMs() 也會定稿。講話途中先用暫時字幕，定稿後再用完整翻譯蓋掉。
-     v42：數字是拿 PBS 英文新聞訪談、首相官邸記者會問答的逐字稿，模擬辨識結果重播比較出來的。
-     v44：再加 PBS 訪談、多人對談、新聞和兩場日本國會問答，分調參組、驗證組重新調（停頓用比較像真人的分布）。 */
-  var HOLD_MS = 1200;          // 日文、雲端辨識：停 1.2 秒定稿
-  var EN_HOLD_MS = 1200;       // Chrome 英文：v42 用 0.6 秒，換成像真人的停頓分布後，句中停頓常超過 0.6 秒，1.2 秒切錯最少
-  var EN_DANGLE_MS = 2000;     // Chrome 英文：最後一個字是 the、of、and 這類沒講完的字，多等一下
-  var JA_END = /([。．？！?!]|(です|ます|ました|ません|でした|ましょう|でしょう|ください|ございます|ございました|ませんでした)(か|ね|よ|よね)?)$/;
+  /* ---------- 斷句（v119：只剩 Soniox 用的規則） ----------
+     Jason 12/21「現在 Chrome 聽打已經沒用了，那些舊規則還需要留著來限制 Soniox 聽打嗎?」：不用。
+     v119 拿掉只給 Chrome 聽打、OpenAI 分段用的規則：假句號判斷（PUNCT_DANGLE）、沒講完的字（EN_DANGLE、JA_TAIL）、
+     英文新句開頭字（EN_START、EN_OPEN）、です／ます沒標點也算句尾、重複字去掉（stripOverlap）、大小寫修正（lowerJoin）、
+     補句號（punctSrc）、短尾巴接回上一句（tinyTail）、同一段 4 秒內重送就丟掉、英文停頓等比較久。
+     現在只看 Soniox 的標點和 <end>：
+     1. Soniox 已確定的字裡有句號、問號、驚嘆號就切（Mr. Dr. U.S. 這類縮寫的點不算）。
+     2. 太長（英文 25 個字、日文中文 60 字）在最後一個逗號切，不切在 the、um 這類字後面；沒逗號就英文 40 個字、日文中文 90 字整段送（sxLongCut）。
+     3. Soniox 說這句講完（<end>）就全部定稿。 */
+  var HOLD_MS = 1200;          // 已經放進「這一句」、沒有句尾的字，停 1.2 秒定稿（停止時也會定稿）
   var EN_END = /[.?!。？！]["'”’)\]]?$/;
-  // 英文：Mr. Dr. e.g. 這類縮寫的點不算句尾
-  // v44：加上 Sen. Rep. Gov. 和 U.N.、U.K.、E.U.、D.C. 這類單字母縮寫（新聞裡很多，以前會被當成句尾）
+  var ZH_JA_END = /[。．？！?!]["」』）)]?$/;
+  // 英文：Mr. Dr. e.g. 這類縮寫的點不算句尾（v44：加上 Sen. Rep. Gov. 和 U.N.、U.K.、E.U.、D.C. 這類單字母縮寫）
   var EN_ABBR = /(\b(mr|mrs|ms|dr|prof|st|vs|etc|inc|ltd|co|jr|sr|approx|sen|rep|gov|gen|lt|col|sgt|capt|dept|govt|corp)|\b([a-z]\.){1,3}[a-z])\.$/i;
-  // 英文：Chrome 的英文常常沒有標點，新的一段用這些字開頭時，通常是新的一句
-  var EN_START = /^(so|okay|ok|alright|all right|now|well|anyway|anyways|next|also|however|actually|basically|first|firstly|second|secondly|finally|and then|then|but|meanwhile|in addition|on the other hand|by the way|let's|let me|thank you|thanks)\b/i;
-  // Chrome 英文：新的一段用這些字開頭，而這一句已經有 4 個字，通常是新的一句
-  // v44：拿掉 do／does／did／is／are／can／could／would／should，這些字在句中停頓後出現的比當句首多
-  var EN_OPEN = /^(i|i'm|i've|i'd|i'll|we|we're|we've|we'll|you|you're|you've|they|they're|he|she|it|it's|that's|there's|there|this|these|those|and|so|but|well|now|if|when|what|why|how|where|who|let's|let me|thank you|thanks|okay|ok|yes|no|right|look|first|second|finally|also|actually|basically|anyway)\b/i;
-  // 英文：這一句最後一個字是這些時，話還沒講完，不要從這裡切
-  // v44：加上 what／how／unless／like／know／mean／thank 這類（「you know what」「Thank」後面一定還有字）
-  var EN_DANGLE = /\b(the|a|an|of|to|and|or|but|that|which|who|with|for|in|on|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|this|these|those|very|more|most|so|because|if|when|then|not|no|just|really|also|some|any|every|each|both|all|what|how|why|where|whom|whose|unless|once|whenever|until|whether|like|there|know|mean|saying|said|think|believe|hope|sure|need|want|means|whatever|whoever|whichever|thank)$/i;
-  // 雲端辨識每段都會補句號，接在沒講完的字後面的句號不算句尾
-  var PUNCT_DANGLE = {
-    // v44：加上 what／how／unless／until／they／we／thank 這類（雲端辨識在句中停頓切段時常補一個假的句號）。
-    // 不加 that、so、no、all、know、see 這類，因為「I don't know.」「No.」「That's all.」常是真的句尾
-    en: /\b(the|a|an|of|to|and|or|but|which|with|for|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|very|more|most|because|if|when|not|just|really|some|any|every|each|both|these|those|what|how|whether|unless|once|whenever|until|who|they|we|make|run|keep|think|thank|also)[.,]$/i,
-    ja: /(は|を|に|の|へ|と|も|で|や|について|として|における|による|という)[。．]$/
-  };
-  // v118：trust＝Soniox 的標點（Soniox 不會在停頓處亂補句號，「evaluate those.」就是句尾；以前的 PUNCT_DANGLE 是給 OpenAI 分段用的）
-  function endsSentence(lang, t, trust) {
+  function endsSentence(lang, t) {
     t = (t || '').trim();
-    var pd = PUNCT_DANGLE[lang === 'en' ? 'en' : 'ja'];
-    if (!trust && pd.test(t)) return false;
-    if (lang !== 'en') return JA_END.test(t);
+    if (lang !== 'en') return ZH_JA_END.test(t);
     return EN_END.test(t) && !EN_ABBR.test(t.replace(/["'”’)\]]+$/, ''));
   }
   function words(t) { return (t || '').trim().split(/\s+/).filter(Boolean).length; }
-  // 太長就直接定稿。英文 65 個字（沒講完的話再多 10 個字），日文 150 字（v44：國會答辯一句常超過 100 字）
+  // 太長就直接定稿（跟 sxLongCut 沒逗號時的上限一樣）
   function tooLong(lang, t) {
-    if (lang === 'zh' && !sx.on) return t.replace(/[、。？！，\s]/g, '').length >= 80;   // v65：Chrome 內建聽打的中文完全沒有標點，一行最多約 80 字
-    if (lang !== 'en') return t.replace(/[、。？！\s]/g, '').length >= 150;
-    var n = words(t);
-    return n >= 65 && !(EN_DANGLE.test(t.trim()) && n < 75);
+    if (lang === 'en') return words(t) >= 40;
+    return t.replace(/[、。，,？！\s]/g, '').length >= 90;
   }
-  function holdMs(c) {
-    if (cl.on || c.lang !== 'en') return HOLD_MS;
-    return EN_DANGLE.test((c.base || '').trim()) ? EN_DANGLE_MS : EN_HOLD_MS;
-  }
-  // 這句是不是講到一半就被切開（翻下一句時要告訴 Claude 接著翻）
-  var JA_TAIL = /(は|を|に|の|へ|と|も|で|や|が|て|ので|けど|けれども|から|ながら|し|、)$/;
-  function unfinished(s) {
-    var t = (s.src || '').trim();
-    if (!t || s.noAsr) return false;
-    if (s.lang === 'en') {
-      if (endsSentence('en', t)) return false;
-      return EN_DANGLE.test(t.replace(/[.,]$/, '')) || !!s.long || !!s.cloud;
-    }
-    if (endsSentence('ja', t)) return false;
-    return !!s.long || !!s.cloud || JA_TAIL.test(t);
-  }
-  // 很短的一小段（英文 3 個字、日文 8 個字以內），而上一句剛剛才在講到一半時定稿：直接接回上一句重翻
-  function tinyTail(lang, t) { return lang === 'en' ? words(t) <= 3 : t.replace(/[、。？！\s]/g, '').length <= 8; }
-  function lastFinal() {
-    for (var i = st.segs.length - 1; i >= 0; i--) {
-      var s = st.segs[i];
-      if (s === st.cur && !s.src) continue;
-      return s.final && !s.noAsr ? s : null;
-    }
-    return null;
-  }
-  // 一段字裡面在哪裡有句尾標點（最後一個，不算段尾）；沒有就回 -1。只看標點，不看です／ます
-  function lastInnerEnd(lang, base, text, trust) {
-    var re = lang === 'en' ? /[.?!]["'”’)\]]?(?=\s)/g : /[。．？！?!]/g, m, cut = -1;
+  // 一段字裡面在哪裡有句尾標點（最後一個，不算段尾）；沒有就回 -1
+  function lastInnerEnd(lang, base, text) {
+    var re = lang === 'en' ? /[.?!]["'”’)\]]?(?=\s)/g : /[。．？！?!]["」』）)]?/g, m, cut = -1;
     while ((m = re.exec(text))) {
       var end = m.index + m[0].length;
       if (end >= text.length) break;
-      var head = joinTx(lang, base, text.slice(0, end));
-      if (lang === 'en' && EN_ABBR.test(head.trim())) continue;
-      if (!trust && PUNCT_DANGLE[lang === 'en' ? 'en' : 'ja'].test(head.trim())) continue;
+      if (lang === 'en' && EN_ABBR.test(joinTx(lang, base, text.slice(0, end)).trim())) continue;
       cut = end;
     }
     return cut;
   }
   function joinTx(lang, a, b) { if (!a) return b || ''; if (!b) return a; return lang === 'en' ? a + ' ' + b : a + b; }
-  // v49：Chrome 內建辨識有時把上一段最後幾個字再聽一次，放在下一段的開頭（「…a biodiversity crisis」「But we're also living through a biodiversity crisis I'm here…」）。
-  // 新的一段開頭（可先跳過 1–2 個字，例如 But）和前面的結尾一樣時，把重複的部分拿掉。英文至少 3 個字、日文至少 5 個字一樣才算。
-  function normW(w) { return w.toLowerCase().replace(/[^a-z0-9']/g, ''); }
-  function stripOverlap(lang, prev, text) {
-    prev = (prev || '').trim(); text = (text || '').trim();
-    if (!prev || !text) return text;
-    if (lang === 'en') {
-      var P = prev.split(/\s+/).map(normW).filter(Boolean).slice(-40), N = text.split(/\s+/), Nn = N.map(normW);
-      for (var sk = 0; sk <= 2 && sk < N.length; sk++) {
-        for (var k = Math.min(P.length, N.length - sk); k >= 3; k--) {
-          var same = true;
-          for (var i = 0; i < k; i++) if (Nn[sk + i] !== P[P.length - k + i]) { same = false; break; }
-          if (same) return N.slice(sk + k).join(' ');
-        }
-      }
-      return text;
-    }
-    // v84：標點（含補標點模型加的逗號）兩邊都不算，比對完再對回原文的位置（以前上一句有「，」就比不到，同一段出現兩次）
-    var PUN = /[、。．？！?!，,：:；;\s「」]/;
-    var pp = prev.replace(/[、。．？！?!，,：:；;\s「」]/g, '').slice(-80), tt = '', map = [];
-    for (var j = 0; j < text.length; j++) if (!PUN.test(text.charAt(j))) { tt += text.charAt(j); map.push(j); }
-    for (var s2 = 0; s2 <= 2 && s2 < tt.length; s2++) {
-      for (var k2 = Math.min(pp.length, tt.length - s2); k2 >= 5; k2--) {
-        if (tt.substr(s2, k2) === pp.slice(pp.length - k2)) {
-          var e2 = s2 + k2; if (e2 >= map.length) return '';
-          return text.slice(map[e2]).replace(/^[、。，,：:；;\s]+/, '').trim();
-        }
-      }
-    }
-    return text;
-  }
-  // 上一句：這一句還有字就是這一句，不然是 15 秒內定稿的上一句（同語言）
-  function overlapRef(lang) {
-    var c = st.cur;
-    if (c && (c.base || '').trim()) return c.base;
-    var pv = lastFinal();
-    if (pv && pv.lang === lang && Date.now() - (pv.finAt || 0) < 15000) return pv.src;
-    return '';
-  }
-  // v49：Chrome 英文每段開頭都是大寫（「Somewhere Right now A sea turtle Is dying」），接在句中時常見的字改回小寫
-  var EN_COMMON = /^(a|an|the|is|are|was|were|be|it|it's|its|right|now|and|but|or|so|then|there|this|that|these|those|to|of|in|on|at|for|with|from|by|as|just|very|really|also|we|we're|you|you're|they|they're|he|she|our|your|their|my|his|her|what|when|where|why|how|who|which|do|does|did|can|could|would|should|will|have|has|had|not|no|yes|some|all|one|more|most|here|today|because|if|than|into|about|like|been|being|me|us|them|him|every|each|any|many|much|other|another|new|good|great|well|still|even|only|over|after|before|through|while|again)$/;
-  function lowerJoin(text) { return text.replace(/^([A-Z][a-z']*)/, function (w) { return EN_COMMON.test(w.toLowerCase()) ? w.toLowerCase() : w; }); }
-
-  function punctSrc(s) {
-    var t = (s.src || '').trim();
-    if (!t || !s.final || s.cloud || s.noAsr) return t;
-    if (s.lang === 'en') {
-      t = t.charAt(0).toUpperCase() + t.slice(1);
-      if (/[.?!…,;:]["'”’)\]]?$/.test(t)) return t;
-      if (s.long || EN_DANGLE.test(t)) return t;
-      return t + '.';
-    }
-    if (/[。．？！?!、…，,]$/.test(t)) return t;
-    if (s.lang === 'zh' && s.long) return t;
-    if (s.lang !== 'zh' && (s.long || JA_TAIL.test(t) || /(き|ず|つつ|ば|たり|だり|けれど|のに|ため|ように|ところ|という|って)$/.test(t))) return t;
-    if (s.lang === 'zh') return t + (/(嗎|呢|吧|嘛|是不是|對不對|好不好|要不要|有沒有|什麼|怎麼|為什麼|多少|哪裡|哪個)$/.test(t) ? '？' : '。');
-    return t + (/(か|かな|かね|でしょうか)$/.test(t) ? '？' : '。');
-  }
+  function srcText(s) { return (s.src || '').trim(); }
   function touch() { st.lastAct = Date.now(); }
   // 混講時，還不知道這句是什麼語言，先用上一句 Soniox 判斷的語言
   function srcLang() { return st.src === 'mix' ? (sx.lastLang || 'zh') : st.src; }
@@ -647,84 +540,41 @@
     if (!c.src && !cl.pendingN) { removeSeg(c); st.cur = null; return; }
     renderSeg(c);
   }
-  var lastPiece = { text: '', at: 0 };
-  // 一段確定的字：Chrome 的 isFinal、iPhone 停下來時的字、雲端辨識回來的一段
-  // meta.cloud：雲端辨識的一段；meta.forced：12 秒硬切的一段（段尾的句號不可信）
+  // 一段確定的字（Soniox 切好的一句或一段）；meta.sp：說話者
   function addPiece(text, lang, meta) {
     meta = meta || {};
     text = (text || '').trim();
     var c = st.cur;
-    if (!text || (!meta.sx && text === lastPiece.text && Date.now() - lastPiece.at < 4000)) { // iPhone 有時同一句會送兩次（Soniox 不會，「Yes.」講兩次是真的）
-      if (c) { c.live = ''; updCur(); }
-      return;
-    }
-    lastPiece = { text: text, at: Date.now() };
-    if (!meta.cloud && !cl.on) {
-      var L0 = lang || (c && c.lang) || st.src, dd = stripOverlap(L0, overlapRef(L0), text);
-      if (dd !== text) { touch(); if (!dd) { if (c) { c.live = ''; updCur(); } return; } text = dd; }
-    }
-    // v49：確定的字一到，取代這一句的暫時字（以前先把暫時字一起定稿到上一句，下一句又出現一次，所以每行開頭重複上一行的結尾）
+    if (!text) { if (c) { c.live = ''; updCur(); } return; }
     if (c) c.live = '';
-    if (c && lang && c.lang !== lang) { finalizeCur(); c = null; }
-    var pv = lastFinal();
-    // Soniox 已經判斷上一句講完了，短短的下一句（例如「Yes.」）不接回去
-    if (!meta.sx && (!c || (!c.base && !c.live)) && pv && pv.lang === (lang || (c && c.lang) || st.src) &&
-        Date.now() - (pv.finAt || 0) < 4000 && unfinished(pv) && tinyTail(pv.lang, text)) {
-      pv.src = joinTx(pv.lang, pv.src, text); pv.long = false; pv.finAt = Date.now(); pv.done = false; pv.err = '';
-      renderSeg(pv); finalsQ.push(pv); pump();
-      if (c) updCur();
-      return;
-    }
-    // 英文沒標點時：新的一段像新句子的開頭，就先把前面定稿（前面最後一個字沒講完就不切）
-    if (c && c.lang === 'en' && (!lang || lang === 'en') && c.base && !EN_DANGLE.test(c.base.trim())) {
-      var n = words(c.base);
-      if (!meta.sx && ((n >= 8 && EN_START.test(text)) || (!meta.cloud && n >= 4 && EN_OPEN.test(text)))) { finalizeCur(); c = null; }
-    }
+    if (c && lang && c.lang !== lang) { finalizeCur(); c = null; }   // 混講換語言：前一句先定稿
     c = curSeg(lang);
-    // 雲端：一段裡面有句號時，切在最後一個句號，後面的字留給下一句
-    if (meta.cloud) {
-      var cut = lastInnerEnd(c.lang, c.base, text);
-      if (cut > 0) {
-        c.base = joinTx(c.lang, c.base, text.slice(0, cut).trim()); c.live = '';
-        updCur(); finalizeCur();
-        text = text.slice(cut).trim();
-        c = curSeg(lang);
-      }
-    }
-    // 雲端：上一段結尾是接在沒講完的字後面的假句號（例如「know what.」），接下一段時把這個句號拿掉
-    if (meta.cloud && c.base && c.lang === 'en' && /\.$/.test(c.base) && PUNCT_DANGLE.en.test(c.base.trim()) && /^[a-z]/.test(text)) c.base = c.base.replace(/\.$/, '');
-    if (!meta.cloud && c.lang === 'en' && c.base) text = lowerJoin(text);
     if (meta.sp) { c.spc = c.spc || {}; c.spc[meta.sp] = (c.spc[meta.sp] || 0) + text.length; }
     c.base = joinTx(c.lang, c.base, text); c.live = '';
-    if (!cl.on) touch();
+    touch();
     updCur();
-    var endNow = !meta.forced && endsSentence(c.lang, c.base, meta.sx), longNow = !endNow && tooLong(c.lang, c.base);
-    if (endNow) finalizeCur();
-    else if (longNow) { c.long = true; finalizeCur(); }
+    if (endsSentence(c.lang, c.base)) finalizeCur();
+    else if (tooLong(c.lang, c.base)) { c.long = true; finalizeCur(); }
   }
+  // 還沒確定的字：灰色顯示在「這一句」後面
   function setInterim(text) {
     text = (text || '').trim();
     if (!text && !st.cur) return;
-    if (text && !cl.on && !sx.on && !sx.closing) {
-      var L1 = (st.cur && st.cur.lang) || st.src, d1 = stripOverlap(L1, overlapRef(L1), text);
-      if (d1 !== text) { touch(); text = d1; if (!text && !st.cur) return; }
-      if (L1 === 'en' && st.cur && st.cur.base) text = lowerJoin(text);
-    }
     var c = curSeg();
     if (c.live === text) return;
     c.live = text;
     if (text) touch();
     updCur();
   }
-  function flushInterim() { if (sx.on || sx.closing) return; if (st.cur && st.cur.live) { if (st.cur.lang === 'zh') asrLog('Chrome 原文（結束時還沒定稿）：' + st.cur.live.slice(0, 80)); addPiece(st.cur.live, st.cur.lang); } }
+  function flushInterim() { if (sx.on || sx.closing) return; if (st.cur && st.cur.live) addPiece(st.cur.live, st.cur.lang); }
   function finalizeCur() {
     var c = st.cur; st.cur = null;
     if (!c) return;
     var text = joinTx(c.lang, c.base, c.live).trim();
     if (!text) { removeSeg(c); return; }
-    c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on || sx.on || sx.closing;
+    c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = true;
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
-    if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c), true); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
+    if (c.lang === 'zh') { c.zh = toTW(c.src, true); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
     renderSeg(c);
     c.eng = 'claude';
     finalsQ.push(c);
@@ -735,8 +585,7 @@
     if (!c || cl.pendingN || sx.closing) return;
     if (!st.running) { flushInterim(); finalizeCur(); return; }
     if (!c.base || c.live) return;
-    if (cl.on && cl.speechMs >= 250) return;   // 雲端：還在講
-    if (Date.now() - (st.lastAct || 0) >= holdMs(c)) finalizeCur();
+    if (Date.now() - (st.lastAct || 0) >= HOLD_MS) finalizeCur();
   }, 200);
 
   /* ---------- 存檔（重新整理也不會不見） ---------- */
@@ -1196,14 +1045,13 @@
       if (all) addPiece(all, ln0, { cloud: true, sx: true, sp: sp0 });
       if (st.cur && (st.cur.base || '').trim()) { st.cur.live = ''; finalizeCur(); }
     } else {
-      var base0 = (st.cur && st.cur.base) || '', cut = lastInnerEnd(lang, base0, sx.fin, true), isLong = false;
+      var base0 = (st.cur && st.cur.base) || '', cut = lastInnerEnd(lang, base0, sx.fin), isLong = false;
       if (cut <= 0) { cut = sxLongCut(lang, base0, sx.fin); isLong = cut > 0; }
       if (cut > 0) {
         var head = sx.fin.slice(0, cut).trim(), sp1 = spTake(cut), ln1 = lnTake(cut); sx.fin = sx.fin.slice(cut);
         if (head) addPiece(head, ln1, { cloud: true, sx: true, sp: sp1 });
         if (isLong && st.cur && (st.cur.base || '').trim()) { st.cur.live = ''; st.cur.long = true; finalizeCur(); }   // v118：太長在逗號切的這段也定稿送翻
       }
-      else if (tooLong(lang, sx.fin.trim())) { var whole = sx.fin.trim(), sp2 = spTake(sx.fin.length), ln2 = lnTake(sx.fin.length); sx.fin = ''; addPiece(whole, ln2, { cloud: true, sx: true, sp: sp2 }); }   // 一直講沒有句號：太長就先切
     }
     setInterim((sx.fin + sx.nf).trim());
   }
@@ -1285,7 +1133,6 @@
     if (cloudMode && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (mode === 'soniox' && !sxKey()) { askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰'); return; }
     st.running = true; st.stopMsg = '';
-    st.quickEnds = 0; st.retries = 0; st.hangs = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     clearEmpty();
     if (engine() === 'claude') { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
@@ -1296,10 +1143,8 @@
   function stopAll(msg) {
     asrLog('停止' + (msg ? '：' + msg : ''));
     st.running = false;
-    var r = st.rec; st.rec = null;
     stopSoniox();
     flushInterim();
-    if (r) { try { r.stop(); } catch (e) {} }
     stopCloud();
     if (!cl.pendingN && !sx.closing) finalizeCur();
     $('#mic').classList.remove('on'); $('#mic').textContent = '🎤 開始';
@@ -1375,8 +1220,8 @@
       var asr1 = asrMode();
       if (asr1 !== asr0 || engine() !== eng0) asrLog('換到' + LANGS[lang].label + '：聽打 ' + asrName(asr1) + '，翻譯 ' + (engine() === 'claude' ? 'Claude 雲端翻譯' : '不翻譯'));
       if (asr1 !== asr0 && st.running) {
-        var oldR = st.rec, fromCloud = cl.on || sx.on;
-        stopAll(); if (oldR) { try { oldR.abort(); } catch (e) {} }
+        var fromCloud = cl.on || sx.on;
+        stopAll();
         if (asr1 === 'soniox' && !sxKey()) askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰');
         else { st.switchedAt = Date.now(); st.swT = setTimeout(function () { st.swT = null; startAll(); }, fromCloud ? 800 : 500); }
         changed = false;   // 已經重新開始，不用再 restartRec
@@ -1451,8 +1296,7 @@
       return;
     }
     clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
-    st.segs = []; st.cur = null; finalsQ = []; lastPiece = { text: '', at: 0 };
-    st.icut = '';
+    st.segs = []; st.cur = null; finalsQ = [];
     store('log', []); store('spk', '{}');
     sum.gen++; sum.busy = false; sum.text = ''; sum.usd = 0; sum.at = 0; $('#sumText').textContent = ''; $('#sumBox').hidden = true;   // v64：會後摘要也一起清掉（Jason 12/20）
     showEmpty(); toast('已清除');
@@ -1625,7 +1469,7 @@
   function sumSource() {
     var segs = sumSegs(), out = [], n = 0;
     for (var i = segs.length - 1; i >= 0; i--) {
-      var s = segs[i], line = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + (s.sp ? ' ' + spName(s.sp) : '') + '] ' + (s.lang === 'zh' ? (s.zh || toTW(punctSrc(s), true)) : punctSrc(s)) +   // v101：中文句只送繁體一次，不送簡體原文
+      var s = segs[i], line = '[' + hhmmss(s.t) + ' ' + (LANGS[s.lang] ? LANGS[s.lang].short : s.lang) + (s.sp ? ' ' + spName(s.sp) : '') + '] ' + (s.lang === 'zh' ? (s.zh || toTW(srcText(s), true)) : srcText(s)) +   // v101：中文句只送繁體一次，不送簡體原文
         (s.zh && !s.err && s.lang !== 'zh' ? '\n→ ' + s.zh : '');
       if (n + line.length > SUM_MAX && out.length) break;
       n += line.length + 1; out.unshift(line);
@@ -1728,7 +1572,7 @@
     var css = w.document.getElementById('pipcss'), ct = pipCss(); if (css && css.textContent !== ct) css.textContent = ct;
     var segs = st.segs.filter(function (s) { return s.src || s.zh; }).slice(-8), html = '';
     segs.forEach(function (s) {
-      var src = s.final ? punctSrc(s) : (s.src || ''), zh = s.err ? '' : (s.zh || '');
+      var src = s.final ? srcText(s) : (s.src || ''), zh = s.err ? '' : (s.zh || '');
       if (s.lang === 'zh') src = '';   // 中文句不用雙語
       if (s.sp && st.src === 'zh') zh = spName(s.sp) + '：' + zh;
       html += '<div class="ln' + (s.final ? '' : ' live') + '">' + (src ? '<div class="src">' + esc(src) + '</div>' : '') +
