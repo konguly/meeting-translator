@@ -1,5 +1,6 @@
-/* 開會即時翻譯：聽打用 Chrome 內建語音辨識或 Soniox 串流辨識，翻譯用 Chrome 內建翻譯或 Soniox 串流翻譯；iPhone 一律用 Soniox。
-   畫面選不到、但留著的舊程式：OpenAI 雲端辨識（startCloud…）、Claude 雲端翻譯（claudeTranslate）、sherpa-onnx（startSherpa、shLoad）、中文 Chrome 本機（zhEng、ZH_TAGS）。改程式時小心別誤改。 */
+/* 開會即時翻譯：聽打一律用 Soniox 串流辨識；日文、英文、混講用 Claude 雲端翻譯（Soniox 串流翻譯留著當備用），中文只聽打。
+   v117 拿掉 Chrome 內建語音辨識、Chrome 內建翻譯、補標點小模型、sherpa-onnx。畫面選不到、但留著的舊程式：OpenAI 雲端辨識（startCloud…）。
+   斷句的舊規則（看句尾、停頓、英文開頭字）大多是給 Chrome 聽打用的，現在只在 Soniox 沒給句尾時當備援。改程式時小心別誤改。 */
 (function () {
   'use strict';
 
@@ -10,13 +11,10 @@
     zh: { label: '中文', short: '中', rec: 'zh-TW' },
     mix: { label: '多語混講', short: '混', rec: '' }
   };
-  function soloLang(l) { return l === 'zh' || l === 'mix'; }   // 不用 Chrome 內建翻譯的語言選項
-  function sxOnlyLang(l) { return l === 'mix' || l === 'zh'; }   // 只能用 Soniox 聽打的語言選項（v107：Jason 12/21「中文的部分 和 混講一樣 只保留 Soniox 串流就好」；v65–v106 中文曾可用 Chrome 內建、Google 雲端、sherpa-onnx）
+  // v107：中文、混講只用 Soniox；v117 起日文、英文也只用 Soniox 串流辨識（Chrome 內建聽打、內建翻譯和補標點小模型拿掉）
   var LS = 'mt.';
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
-  var HAS_TR = typeof self.Translator !== 'undefined';
   var IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  // iPhone：聽打、翻譯固定用 Soniox（v57），畫面精簡
+  // iPhone：畫面精簡
   if (IS_IOS) document.documentElement.classList.add('ios');
   var SET = IS_IOS ? '設定' : '設定與檢查';
   var MODELS = {
@@ -35,10 +33,6 @@
     segs: [],
     cur: null,
     nextId: 1,
-    translators: {},   // lang -> Promise<Translator>
-    trState: {},       // lang -> 'available' | 'downloadable' | 'downloading' | 'unavailable' | 'error' | '下載中 xx%'
-    target: {},        // lang -> 'zh-Hant' | 'zh'
-    asrLocal: {},      // lang -> 'available' | 'downloadable' | 'downloading' | 'unavailable' | 'none'
     quickEnds: 0,
     lastStart: 0,
     wake: null
@@ -82,87 +76,23 @@
   function applyGloss(s) { for (var i = 0; i < gloss.length; i++) s = s.replace(gloss[i].re, gloss[i].to); return s; }
 
   /* ---------- 翻譯 ---------- */
-  function pickTarget(lang) {
-    return self.Translator.availability({ sourceLanguage: lang, targetLanguage: 'zh-Hant' }).then(function (a) {
-      if (a !== 'unavailable') { st.target[lang] = 'zh-Hant'; return a; }
-      return self.Translator.availability({ sourceLanguage: lang, targetLanguage: 'zh' }).then(function (b) {
-        st.target[lang] = 'zh'; return b;
-      });
-    });
-  }
-  function refreshTr(lang) {
-    if (!HAS_TR) { st.trState[lang] = 'unavailable'; return Promise.resolve(); }
-    return pickTarget(lang).then(function (a) {
-      if (typeof st.trState[lang] === 'string' && st.trState[lang].indexOf('下載中') === 0 && a !== 'available') return;
-      st.trState[lang] = a;
-    }).catch(function () { st.trState[lang] = 'error'; });
-  }
-  // 要在點擊裡呼叫：模型需要下載時，Chrome 規定要有使用者操作
-  function getTranslator(lang) {
-    if (!HAS_TR) return Promise.reject(new Error('no-api'));
-    if (st.translators[lang]) return st.translators[lang];
-    var p = pickTarget(lang).then(function (a) {
-      if (a === 'unavailable') throw new Error('unavailable');
-      return self.Translator.create({
-        sourceLanguage: lang,
-        targetLanguage: st.target[lang],
-        monitor: function (m) {
-          m.addEventListener('downloadprogress', function (e) {
-            var pct = Math.round((e.loaded || 0) * 100);
-            st.trState[lang] = pct >= 100 ? '解壓縮中' : '下載中 ' + pct + '%';
-            renderChecks(); updateStatus();
-          });
-        }
-      });
-    }).then(function (tr) {
-      st.trState[lang] = 'available'; renderChecks(); updateStatus();
-      return tr;
-    });
-    p.catch(function (e) {
-      delete st.translators[lang];
-      st.trState[lang] = (e && e.message === 'unavailable') ? 'unavailable' : 'error';
-      renderChecks(); updateStatus();
-    });
-    st.translators[lang] = p;
-    return p;
-  }
-  function splitLong(s, max) {
-    if (s.length <= max) return [s];
-    var parts = s.match(/[^。！？!?.]+[。！？!?.]*/g) || [s], out = [], buf = '';
-    parts.forEach(function (p) {
-      if ((buf + p).length > max && buf) { out.push(buf); buf = ''; }
-      while (p.length > max) { out.push(p.slice(0, max)); p = p.slice(max); }
-      buf += p;
-    });
-    if (buf) out.push(buf);
-    return out;
-  }
-  /* ---------- 翻譯引擎：Chrome 內建 / Claude ---------- */
+  /* ---------- 翻譯引擎：Claude（預設）/ Soniox（備用） ---------- */
   function engine() {
-    // v56：Soniox 串流翻譯只能配 Soniox 串流辨識（翻譯跟辨識走同一條連線）
-    // v57：iPhone 只用 Soniox 串流辨識＋Soniox 串流翻譯（Jason 12/19）
-    // v112：Jason 12/21「網頁版 英文 日文 加入 Claude 雲端翻譯」：日文、英文可以選 Claude（電腦、iPhone 都可以）
-    var le = lload('engine', 'chrome');
-    if (le === 'claude' && claudeOkLang()) return 'claude';
-    if (IS_IOS) return 'soniox';
-    if (le === 'soniox' && asrMode() === 'soniox') return 'soniox';
-    // v64：Claude 雲端翻譯拿掉了（Jason 12/20），以前選它的改用 Chrome 內建；沒有 Chrome 內建翻譯的裝置只能用 Soniox
-    if (!HAS_TR) return 'soniox';
-    return 'chrome';
+    // v117：Jason 12/21「英文 日文 和 混講 都改成這樣的組合」：Soniox 串流辨識＋Claude 雲端翻譯；
+    // Soniox 串流翻譯先留著當備用（設定裡選）。中文只聽打不翻譯
+    if (!claudeOkLang()) return 'soniox';
+    return lload('engine', 'claude') === 'soniox' ? 'soniox' : 'claude';
   }
-  function claudeOkLang() { var l = (typeof st !== 'undefined' && st && st.src) || 'ja'; return l === 'ja' || l === 'en'; }
+  // v117：以前存的 chrome／soniox 一次改成 claude（日文、英文、混講各自的設定和共用值）
+  (function () {
+    if (load('engFix117', '')) return;
+    ['', '.ja', '.en', '.mix'].forEach(function (x) { store('engine' + x, 'claude'); store('asr' + x, 'soniox'); });
+    store('engFix117', '1');
+  })();
+  function claudeOkLang() { var l = (typeof st !== 'undefined' && st && st.src) || 'ja'; return l === 'ja' || l === 'en' || l === 'mix'; }
   function claudeModel() { var m = load('cmodel', 'claude-haiku-5-5'); return MODELS[m] ? m : 'claude-haiku-5-5'; }
   function claudeKey() { return (load('ckey', '') || '').trim(); }
 
-  function chromeTranslate(lang, text) {
-    var src = applyGloss(text);
-    return getTranslator(lang).then(function (tr) {
-      var chunks = splitLong(src, 800);
-      return Promise.all(chunks.map(function (c) { return tr.translate(c); })).then(function (r) {
-        return applyGloss(toTW(r.join(lang === 'ja' ? '' : ' ').trim()));
-      });
-    });
-  }
 
   // Claude 官方 SDK（vendor/anthropic-sdk.js，用到 Claude 時才下載）
   var sdkP = null, client = null, clientKey = '';
@@ -301,7 +231,6 @@
     }
     return false;
   }
-  function sharedStart(a, b) { var n = Math.min(a.length, b.length), i = 0; while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++; return i; }
   function claudeTranslate(seg, text, onText, strict) {
     var g0 = sum.gen;   // v112：以前這裡比對的 gen 沒有定義，Claude 翻譯每次都會出錯
     return getClient().then(function (c) {
@@ -418,15 +347,13 @@
     if (!job.final) seg.busy = true;
     // 定稿翻譯：這句後來又接了字（重翻）時，舊的結果不要用
     var ok = function () { return job.final ? seg.src === job.text : !seg.final; };
-    var p = eng === 'claude'
-      ? claudeTranslate(seg, job.text, function (partial) {
+    var p = claudeTranslate(seg, job.text, function (partial) {
           // v45：暫時翻譯不逐字顯示，整句翻好才換掉（以前每 2 秒先縮成幾個字再長回來，字一直跳）。
           // 定稿翻譯逐字顯示，但要比畫面上已有的暫時翻譯長了才換，免得先縮短。
           if (!job.final || !ok() || seg.done) return;
           if (seg.zh && partial.length < seg.zh.length) return;
           seg.zh = partial; renderSeg(seg);
-        })
-      : chromeTranslate(seg.lang, job.final ? punctSrc(seg) : job.text).then(function (z) { return job.final ? punctZh(z, punctSrc(seg)) : z; });
+        });
     p.then(function (zh) {
       // v47：暫時翻譯突然短很多（Chrome 內建翻講到一半的日文，常漏掉大半句），先不換，保留原來的；4 秒後還是照新的
       if (!job.final && ok() && seg.zh && !seg.err && zh && zh.length < seg.zh.length * 0.75 && Date.now() - (seg.zhAt || 0) < 4000) return;
@@ -437,7 +364,7 @@
       }
     }).catch(function (e) {
       if (job.final && seg.src === job.text) {
-        seg.err = eng === 'claude' ? claudeErrText(e) : trErrText(seg.lang);
+        seg.err = claudeErrText(e);
         seg.done = true; renderSeg(seg);
         if (eng === 'claude' && window.AnthropicSDK && e instanceof window.AnthropicSDK.AuthenticationError) toast('Claude 金鑰不對');
       }
@@ -449,14 +376,6 @@
   }
   setInterval(pump, 500);
 
-  function trErrText(lang) {
-    if (!HAS_TR) return '（這台裝置沒有 Chrome 內建翻譯）';
-    var s = st.trState[lang];
-    if (s === 'unavailable') return '（Chrome 不支援這個語言的翻譯）';
-    if (s === 'downloadable') return '（翻譯模型還沒下載，請按「設定與檢查」下載）';
-    if (typeof s === 'string' && s.indexOf('下載中') === 0) return '（翻譯模型下載中，好了就會開始翻）';
-    return '（翻譯失敗）';
-  }
 
   /* ---------- 字幕畫面 ---------- */
   var srcPane = $('#srcPane'), zhPane = $('#zhPane');
@@ -574,8 +493,8 @@
   }
   function showEmpty() {
     setTimeout(pipDirty, 0);
-    srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡' + (asrMode() === 'browser' && !IS_IOS ? '<br><small>Chrome 內建聽打不分說話者</small>' : '') + '</div>';
-    zhPane.innerHTML = '<div class="pad"></div><div class="empty">' + (st.src === 'zh' ? '按 <span class="nw">🎤 開始</span><br>繁體中文逐字稿會出現在這裡' + (asrMode() === 'browser' ? '<br><small>Chrome 內建聽打不分說話者</small>' : '') : '中文翻譯會出現在這裡') + '</div>';
+    srcPane.innerHTML = '<div class="pad"></div><div class="empty">選好語言，按 <span class="nw">🎤 開始</span><br>原文會出現在這裡' + '</div>';
+    zhPane.innerHTML = '<div class="pad"></div><div class="empty">' + (st.src === 'zh' ? '按 <span class="nw">🎤 開始</span><br>繁體中文逐字稿會出現在這裡' : '中文翻譯會出現在這裡') + '</div>';
   }
 
   /* ---------- 斷句：看句尾才定稿 ----------
@@ -704,277 +623,6 @@
   var EN_COMMON = /^(a|an|the|is|are|was|were|be|it|it's|its|right|now|and|but|or|so|then|there|this|that|these|those|to|of|in|on|at|for|with|from|by|as|just|very|really|also|we|we're|you|you're|they|they're|he|she|our|your|their|my|his|her|what|when|where|why|how|who|which|do|does|did|can|could|would|should|will|have|has|had|not|no|yes|some|all|one|more|most|here|today|because|if|than|into|about|like|been|being|me|us|them|him|every|each|any|many|much|other|another|new|good|great|well|still|even|only|over|after|before|through|while|again)$/;
   function lowerJoin(text) { return text.replace(/^([A-Z][a-z']*)/, function (w) { return EN_COMMON.test(w.toLowerCase()) ? w.toLowerCase() : w; }); }
 
-  /* ---------- v67：Chrome 內建聽打的補標點小模型（Horizon-Labs/multilingual-punctuation-truecase-small，Apache-2.0） ----------
-     Chrome 內建聽打沒有標點，好幾句常擠在同一行。開啟後在這台電腦上用小模型補句號、問號、逗號，
-     一行裡有好幾句時切開。模型第一次從 Hugging Face 下載約 268 MB（transformers.js 存在瀏覽器的 Cache API），
-     之後從快取載入。只在電腦版、Chrome 內建聽打、日文／英文／中文時用；沒載好就照舊用停頓斷句。 */
-  var PC_MODEL = 'Horizon-Labs/multilingual-punctuation-truecase-small';
-  // v111：transformers.js 改放在自己的 repo（vendor/transformers，3.8.1，Apache-2.0），不再從外部 CDN 載入程式碼。
-  // 外部程式在這個網頁執行時讀得到存在瀏覽器裡的金鑰（品質檢查第 5 項）。模型檔還是從 Hugging Face 下載，但那只是資料，不會執行
-  var PC_LIB = './vendor/transformers/transformers.min.js';
-  var PC_MB = 268;
-  var pc = { state: 'off', tagger: null, pct: 0, busy: false, again: null, ms: [], cached: false, err: '' };
-  // v70：不用勾選，下載過就一直自動啟用（Jason：下載一次按鈕就消失，不用開關、不用刪除）
-  function pcOn() { return !IS_IOS; }
-  function pcActive() { return pcOn() && pc.state === 'ready' && asrMode() === 'browser'; }
-  // v74：檢查模型在不在快取，順便清掉重複的副本、算佔用大小
-  function pcCheckCached() {
-    if (IS_IOS || !self.caches || !caches.open) return Promise.resolve(false);
-    return caches.open('transformers-cache').then(function (c) {
-      return c.keys().then(function (keys) {
-        var seen = {}, dels = [], mine = [];
-        keys.forEach(function (r) {
-          var base = r.url.split('?')[0];
-          if (r.url.indexOf(PC_MODEL) < 0 || seen[base]) { dels.push(c.delete(r)); return; }   // 別的模型或同一個檔的第二份
-          seen[base] = 1; mine.push(r);
-        });
-        pc.cached = mine.some(function (r) { return /\.onnx/.test(r.url); });
-        return Promise.all(dels).then(function () {
-          return Promise.all(mine.map(function (r) { return c.match(r).then(function (res) { return res ? +(res.headers.get('content-length') || 0) : 0; }); }));
-        }).then(function (sizes) { pc.bytes = sizes.reduce(function (a, b) { return a + b; }, 0); return pc.cached; });
-      });
-    }).catch(function () { return false; });
-  }
-  function pcSize() { return pc.bytes ? '，佔 ' + Math.round(pc.bytes / 1048576) + ' MB' : ''; }
-
-  function pcLoad() {
-    if (pc.state === 'loading' || pc.state === 'ready') return;
-    pc.dl = !pc.cached; pc.saveFail = false; pc.justDone = false;
-    pc.state = 'loading'; pc.pct = 0; pc.err = ''; renderPunct();
-    (self.__mtPcLib ? Promise.resolve(self.__mtPcLib) : import(PC_LIB)).then(function (m) {   // __mtPcLib：測試用
-      m.env.allowLocalModels = false;
-      try { m.env.backends.onnx.wasm.wasmPaths = new URL('vendor/transformers/', location.href).href; } catch (e) {}   // v111：執行用的 wasm 也用自己的
-      // v84：模型改在背景執行緒跑，不卡住網頁（以前在主執行緒，慢的電腦上會擋住 Chrome 送來的字和畫面）
-      try { m.env.backends.onnx.wasm.proxy = true; } catch (e) {}
-      return m.pipeline('token-classification', PC_MODEL, { dtype: 'q8', device: 'wasm', progress_callback: function (p) {
-        if (p && p.status === 'progress' && /onnx/.test(p.file || '')) { var v = Math.round(p.progress || 0); if (v !== pc.pct) { pc.pct = v; renderPunct(); renderChecks(); renderPcTip(); } }
-      } });
-    }).then(function (t) {
-      pc.tagger = t; pc.state = 'ready'; pc.cached = true; store('punctDl', '1');
-      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // 請瀏覽器不要自己清掉模型
-      return t('hello', { ignore_labels: [] });   // 先跑一次，第一句才不會慢
-    }).then(function () { return pcCheckCached(); }).then(function () {
-      if (pc.dl) {   // 剛下載完：確認瀏覽器真的存起來了
-        if (!pc.cached) pc.saveFail = true;
-        else { pc.justDone = true; setTimeout(function () { pc.justDone = false; renderPcTip(); }, 6000); }
-      }
-      pc.dl = false; renderPunct(); renderChecks(); updateStatus();
-    })
-      .catch(function (e) { pc.state = 'error'; pc.tagger = null; pc.err = String(e && e.message || e).slice(0, 120); pc.cached = false; renderPunct(); renderChecks(); });
-  }
-
-  var PC_CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
-  // 跑模型：回傳要插入的標點（原文位置）和英文要改大寫的字
-  function pcPunct(text) {
-    var lower = text.toLowerCase(); if (lower.length !== text.length) lower = text;
-    var t0 = performance.now();
-    return pc.tagger(lower, { ignore_labels: [] }).then(function (toks) {
-      var dt = performance.now() - t0; pc.ms.push(dt); if (pc.ms.length > 30) pc.ms.shift();
-      if (dt > 700) asrLog('補標點花了 ' + Math.round(dt) + ' ms（' + text.length + ' 字）');
-      var pos = 0, ins = [], cas = [], wStart = 0;
-      toks.forEach(function (t) {
-        var raw = t.word || '', w = raw.replace(/^[▁Ġ\s]+/, '').trim();
-        if (!w) return;
-        var i = lower.indexOf(w, pos); if (i < 0) return;
-        if (i > pos || /^[▁Ġ\s]/.test(raw) || i === 0 || PC_CJK.test(w.charAt(0))) wStart = i;
-        var end = i + w.length; pos = end;
-        if (/[a-z0-9']/i.test(lower.charAt(end)) && /[a-z0-9']/i.test(lower.charAt(end - 1))) return;   // 英文字還沒結束
-        var lab = String(t.entity || '').split('|'), mark = lab[0], kind = lab[1] || '';
-        if (mark && mark !== '0' && mark !== '-') ins.push({ pos: end, mark: mark });
-        if (kind === 'Cap' || kind === 'UPPER') cas.push({ start: wStart, end: end, kind: kind });
-      });
-      return { ins: ins, cas: cas };
-    });
-  }
-  function pcMark(mark, prev, lang) {
-    if (!PC_CJK.test(prev)) return mark;
-    if (mark === ',') return lang === 'ja' ? '、' : '，';
-    return { '.': '。', '?': '？', ':': '：' }[mark] || mark;
-  }
-  // 原文 [from, to) 加上標點和大小寫；包含落在 to 的標點
-  function pcText(raw, res, lang, from, to) {
-    var out = '', at = from, ch = raw.split('');
-    if (lang === 'en') res.cas.forEach(function (c) {
-      if (c.start < from || c.end > to) return;
-      for (var k = c.start; k < c.end; k++) if (c.kind === 'UPPER' || k === c.start) ch[k] = ch[k].toUpperCase();
-    });
-    res.ins.forEach(function (m) {
-      if (m.pos <= from || m.pos > to) return;
-      if (/[.?!。？！、，,:：]/.test(raw.charAt(m.pos)) || /[.?!。？！、，,]/.test(raw.charAt(m.pos - 1))) return;   // 已經有標點
-      out += ch.slice(at, m.pos).join('') + pcMark(m.mark, raw.charAt(m.pos - 1), lang); at = m.pos;
-    });
-    return (out + ch.slice(at, to).join('')).trim();
-  }
-  function pcIsEnd(m) { return m.mark === '.' || m.mark === '?'; }
-  // 這一句的確定字變了：背景跑模型；回來時這一句沒再變，就把裡面的完整句子切出去定稿
-  function pcCheck(c) {
-    if (!pcActive() || !c || !/^(ja|en|zh)$/.test(c.lang) || !c.base) return;
-    if (pc.busy) { pc.again = c; return; }
-    pc.busy = true;
-    var base = c.base, lang = c.lang;
-    pcPunct(base).then(function (res) {
-      pc.busy = false;
-      if (st.cur === c && c.base === base) pcApply(c, base, res, lang);
-    }, function () { pc.busy = false; }).then(function () {
-      var a = pc.again; pc.again = null;
-      if (a && st.cur === a) pcCheck(a);
-    });
-  }
-  function pcApply(c, base, res, lang) {
-    var cuts = [], last = 0;
-    res.ins.filter(pcIsEnd).forEach(function (m) {
-      if (m.pos >= base.length) return;
-      var before = base.slice(last, m.pos).trim(), rest = base.slice(m.pos).trim();
-      var enough = lang === 'en' ? words(before) >= 3 && words(rest) >= 2 && !EN_DANGLE.test(before) : before.replace(/\s/g, '').length >= 4 && rest.replace(/\s/g, '').length >= 3;
-      if (enough) { cuts.push(m.pos); last = m.pos; }
-    });
-    c.pcOut = { base: base, text: pcText(base, res, lang, 0, base.length) };
-    var fin = c.pcFin; c.pcFin = '';
-    if (!cuts.length) {
-      if (fin && !(c.live || '').trim()) { if (fin === 'long') c.long = true; finalizeCur(); }
-      return;
-    }
-    var live = c.live, from = 0;
-    c.live = '';
-    cuts.forEach(function (p) {
-      var cur = curSeg(lang);
-      cur.base = pcText(base, res, lang, from, p); cur.live = ''; cur.pcd = true; cur.pcOut = null;
-      updCur(); finalizeCur(); from = p;
-    });
-    var r = curSeg(lang);
-    if (fin && !(live || '').trim()) {   // 這一段本來就要定稿：剩下的也定稿
-      r.base = pcText(base, res, lang, from, base.length); r.live = ''; r.pcd = true; if (fin === 'long') r.long = true;
-      updCur(); finalizeCur(); return;
-    }
-    r.base = base.slice(from).trim(); r.live = live || '';
-    updCur();
-    pcCheck(st.cur);
-  }
-  /* ---------- v69：Chrome 的暫時字一直不定稿時，也要切句 ----------
-     Chrome（尤其本機辨識）一口氣講下去時，暫時字可以累積好幾百字都不給 isFinal（Jason 12/20 截圖）。
-     暫時字每多 20 字（英文 8 個字），就用補標點小模型找句號，把前面講完的句子先定稿；沒開模型或一直找不到句號，
-     到字數上限就整段先定稿。已經定稿的字記在 st.icut，之後 Chrome 再送同一段時從前面拿掉。 */
-  // Chrome 日文、中文的本機辨識會在每個字中間加空格（「報 を 見 て」），拿掉；英文和數字之間的空格留著
-  function normCJK(t) {
-    return (t || '').replace(/(\S)\s+(?=(\S))/g, function (m, a, b) { return /[\x00-\x7f]/.test(a) && /[\x00-\x7f]/.test(b) ? a + ' ' : a; });
-  }
-  function nrm(t) { return (t || '').toLowerCase().replace(/[\s.,?!、。，？！:：;；'"「」]/g, ''); }
-  // text 裡含有已經定稿的 done（可能前面多一點、大小寫或標點不同），回傳 done 後面的字
-  function cutPrefix(done, text) {
-    var dn = nrm(done); if (!dn) return text;
-    var tn = '', map = [];
-    for (var i = 0; i < text.length; i++) { var ch = nrm(text.charAt(i)); if (ch) { tn += ch; map.push(i); } }
-    var p = tn.slice(0, dn.length + 40).indexOf(dn);
-    if (p < 0) {   // 前面的字被 Chrome 改過：看前面有多少字一樣
-      var k = 0; while (k < dn.length && k < tn.length && dn.charAt(k) === tn.charAt(k)) k++;
-      if (k < dn.length * 0.8) return text;
-      p = 0; dn = dn.slice(0, k);
-    }
-    var endN = p + dn.length; if (endN >= map.length) return '';
-    return text.slice(map[endN]).trim();
-  }
-  function liveCheck(c) {
-    if (!c || !(c.live || '').trim() || !/^(ja|en|zh)$/.test(c.lang) || IS_IOS) return;
-    // v85：只有本機辨識需要（它常常一直不給定稿）。Google 雲端辨識自己會分段定稿，
-    // 這裡再先切一次反而跟 Chrome 後來的定稿對不上，字會重複或不見（Jason 12/20：日英用本機沒問題，只有用雲端的中文有問題）
-    if (!st.rec || !st.rec._local) return;
-    var all = joinTx(c.lang, c.base, c.live).trim();
-    var size = c.lang === 'en' ? words(all) : all.replace(/\s/g, '').length;
-    // v81：模擬（真的模型＋英日中逐字稿）調出來的：英文每多 2 個字、中文每 6 字、日文每 10 字就找一次句號
-    if (pcActive() && !pc.busy && size - (c.lcSize || 0) >= ({ en: 2, zh: 6, ja: 10 })[c.lang]) { c.lcSize = size; pcLive(c, all); return; }
-    // 上限：模型沒開、或一直沒找到句號（模型開著時多給一點空間）
-    var cap = c.lang === 'en' ? 65 : c.lang === 'zh' ? 60 : 150;   // v98：中文 80 → 60 字（約 13 秒）
-    if (pcActive()) cap = Math.round(cap * 1.3);
-    if (size >= cap && !pc.busy) { if (pcActive()) pcCap(c, all); else commitLive(c, all, all.length, null, [], true); }
-  }
-  // v98：到字數上限時，模型開著也要補標點再切（Jason 12/20：中文本機一行 18 秒、一百多字都沒標點）。
-  // 有句號就切在最後一個句號；沒有就切在最後一個逗號；都沒有才整段切，但仍補上模型找到的標點
-  function pcCap(c, all) {
-    pc.busy = true;
-    pcPunct(all).then(function (res) {
-      pc.busy = false;
-      if (st.cur !== c) return;
-      var lang = c.lang, now = joinTx(lang, c.base, c.live).trim();
-      if (now.slice(0, all.length) !== all) now = all;
-      var len = function (t) { return lang === 'en' ? words(t) : t.replace(/\s/g, '').length; };
-      var ok = function (m) { return m.pos < all.length && len(all.slice(0, m.pos)) >= 4 && len(all.slice(m.pos)) >= 3; };
-      var ends = res.ins.filter(function (m) { return pcIsEnd(m) && ok(m); });
-      var commas = res.ins.filter(function (m) { return m.mark === ',' && ok(m) && len(all.slice(0, m.pos)) >= 8; });
-      var pick = ends.length ? ends[ends.length - 1] : commas.length ? commas[commas.length - 1] : null;
-      asrLog('到字數上限（' + len(all) + '），' + (ends.length ? '切在句號' : commas.length ? '沒有句號，切在逗號' : '沒有標點，整段先出'));
-      if (!pick) { commitLive(c, now, all.length, res, [], true); return; }
-      var cuts = ends.filter(function (m) { return m.pos < pick.pos; }).map(function (m) { return m.pos; });
-      commitLive(c, now, pick.pos, res, cuts, !ends.length);
-    }, function () { pc.busy = false; commitLive(c, all, all.length, null, [], true); });
-  }
-  function pcLive(c, all) {
-    pc.busy = true;
-    pcPunct(all).then(function (res) {
-      pc.busy = false;
-      if (st.cur !== c) return;
-      var lang = c.lang, cuts = [], last = 0;
-      res.ins.filter(pcIsEnd).forEach(function (m) {
-        if (m.pos >= all.length) return;
-        var before = all.slice(last, m.pos).trim(), rest = all.slice(m.pos).trim();
-        var ok = lang === 'en' ? words(before) >= 3 && words(rest) >= 2 && !EN_DANGLE.test(before) : before.replace(/\s/g, '').length >= 4 && rest.replace(/\s/g, '').length >= 3;   // v81：句號後面留 2 個字（中日 3 字）就切
-        if (ok) { cuts.push(m.pos); last = m.pos; }
-      });
-      if (!cuts.length) return;
-      var upto = cuts[cuts.length - 1], now = joinTx(lang, c.base, c.live).trim();
-      if (now.slice(0, upto) !== all.slice(0, upto)) return;   // 前面的字被 Chrome 改了，下次再試
-      commitLive(c, now, upto, res, cuts, false);
-    }, function () { pc.busy = false; });
-  }
-  // 把 all[0, upto) 定稿（cuts：句子的切點）；剩下的字留在新的一句
-  function commitLive(c, all, upto, res, cuts, long) {
-    var lang = c.lang, baseLen = (c.base || '').trim() ? c.base.trim().length + (lang === 'en' ? 1 : 0) : 0;
-    if (upto <= baseLen) return;
-    var doneLive = all.slice(baseLen, upto).trim();
-    if (lang === 'zh') asrLog('Chrome 原文（講到一半先切）：' + doneLive.slice(0, 80));   // v96：本機很少給定稿，原文多半從這裡出去
-    st.icut = st.icut ? joinTx(lang, st.icut, doneLive) : doneLive;
-    var rest = all.slice(upto).trim(), from = 0;
-    if (!cuts.length || cuts[cuts.length - 1] !== upto) cuts = cuts.concat([upto]);
-    c.base = ''; c.live = '';
-    cuts.forEach(function (p, i) {
-      var cur = curSeg(lang);
-      cur.base = res ? pcText(all, res, lang, from, p) : all.slice(from, p).trim(); cur.live = ''; cur.pcOut = null;
-      if (res) cur.pcd = true;
-      if (long && i === cuts.length - 1) cur.long = true;
-      updCur(); finalizeCur(); from = p;
-    });
-    if (rest) { var r = curSeg(lang); r.base = ''; r.live = rest; updCur(); }
-  }
-  // v72：還沒下載補標點小模型的人，打開網頁時給一個可以關掉的提示（下載過就不再出現）
-  // v76：提示在下載時不消失，顯示進度和「先不要關掉網頁」，下載完說一聲再收起來
-  function renderPcTip() {
-    var t = $('#pcTip'); if (!t || typeof pc === 'undefined' || !pc) return;
-    var txt = t.querySelector('span'), dl = $('#pcTipDl'), off = $('#pcTipOff');
-    var base = !IS_IOS && SR && asrMode() === 'browser';
-    var msg = '', btns = false;
-    if (pc.state === 'loading' && pc.dl) msg = '補標點小模型下載中 ' + pc.pct + '%（約 ' + PC_MB + ' MB），下載完之前請先不要關掉網頁。';
-    else if (pc.saveFail) msg = '補標點小模型下載好了，但瀏覽器沒有把它存起來，下次打開網頁還要再下載。可能是電腦空間不夠。';
-    else if (pc.justDone) msg = '補標點小模型下載完成，之後打開網頁會自動啟用。';
-    else if (pc.state === 'error' && pc.dl) { msg = '補標點小模型沒下載成功（' + pc.err + '），可以再試一次。'; btns = true; }
-    else if (pc.state === 'off' && !pc.cached && load('pcTipOff', '0') !== '1') { msg = '建議下載「補標點小模型」（約 ' + PC_MB + ' MB，只要下載一次），Chrome 內建聽打的斷句會更準。'; btns = true; }
-    t.hidden = !base || !msg;
-    if (msg) txt.textContent = msg;
-    dl.hidden = off.hidden = !btns;
-    dl.textContent = pc.state === 'error' ? '再試一次' : '下載';
-  }
-
-  function renderPunct() {
-    renderPcTip();
-    var dl = $('#punctDl'), m = $('#punctMsg'); if (!dl) return;
-    var msg = '';
-    if (pc.state === 'loading') msg = pc.cached ? '補標點小模型載入中…' : '補標點小模型下載中 ' + pc.pct + '%（約 ' + PC_MB + ' MB，只要下載一次）';
-    else if (pc.state === 'error') msg = '補標點小模型載不起來（' + pc.err + '），先用停頓斷句';
-    m.textContent = msg; m.hidden = !msg;
-    dl.hidden = IS_IOS || pc.cached || pc.state === 'loading' || pc.state === 'ready' || pc.state === 'checking';
-  }
-
-  // v49：Chrome 內建辨識沒有標點：定稿的句子顯示時補上句尾標點（原文不改，斷句規則照舊）
-  var EN_Q = /^(what|why|how|where|when|who|whom|which|is|are|am|was|were|do|does|did|can|could|would|should|will|shall|have|has|may|might|isn't|aren't|don't|doesn't|didn't|won't|wouldn't|can't|couldn't|shouldn't|haven't|hasn't)\b/i;
-  var EN_TAGQ = /\b(isn't it|aren't they|aren't you|don't you|doesn't it|didn't you|won't you|right|is it|are you|do you|can you)$/i;
   function punctSrc(s) {
     var t = (s.src || '').trim();
     if (!t || !s.final || s.cloud || s.noAsr) return t;
@@ -982,21 +630,13 @@
       t = t.charAt(0).toUpperCase() + t.slice(1);
       if (/[.?!…,;:]["'”’)\]]?$/.test(t)) return t;
       if (s.long || EN_DANGLE.test(t)) return t;
-      return t + (EN_Q.test(t) || EN_TAGQ.test(t) ? '?' : '.');
+      return t + '.';
     }
     if (/[。．？！?!、…，,]$/.test(t)) return t;
     if (s.lang === 'zh' && s.long) return t;
     if (s.lang !== 'zh' && (s.long || JA_TAIL.test(t) || /(き|ず|つつ|ば|たり|だり|けれど|のに|ため|ように|ところ|という|って)$/.test(t))) return t;
     if (s.lang === 'zh') return t + (/(嗎|呢|吧|嘛|是不是|對不對|好不好|要不要|有沒有|什麼|怎麼|為什麼|多少|哪裡|哪個)$/.test(t) ? '？' : '。');
     return t + (/(か|かな|かね|でしょうか)$/.test(t) ? '？' : '。');
-  }
-  // 中文譯文句尾沒有標點時補上（只補 Chrome 內建翻譯的定稿）
-  function punctZh(zh, srcP) {
-    zh = (zh || '').trim();
-    if (!zh || /[。！？…」』）)!?，,：:；]$/.test(zh)) return zh;
-    if (/[?？]$/.test(srcP)) return zh + '？';
-    if (/[.!。！]$/.test(srcP)) return zh + '。';
-    return zh;
   }
   function touch() { st.lastAct = Date.now(); }
   // 混講時，還不知道這句是什麼語言，先用上一句 Soniox 判斷的語言
@@ -1065,15 +705,8 @@
     if (!cl.on) touch();
     updCur();
     var endNow = !meta.forced && endsSentence(c.lang, c.base), longNow = !endNow && tooLong(c.lang, c.base);
-    // v67：補標點小模型開著時，先讓模型看過再定稿（一段裡可能有好幾句）；模型 1.5 秒內沒回來就照舊定稿
-    if ((endNow || longNow) && !meta.cloud && !meta.sx && pcActive() && /^(ja|en|zh)$/.test(c.lang)) {
-      c.pcFin = longNow ? 'long' : 'end'; pcCheck(c);
-      setTimeout(function () { if (st.cur === c && c.pcFin) { if (c.pcFin === 'long') c.long = true; c.pcFin = ''; finalizeCur(); } }, 1500);
-      return;
-    }
     if (endNow) finalizeCur();
     else if (longNow) { c.long = true; finalizeCur(); }
-    if (!meta.cloud && !meta.sx && st.cur === c) pcCheck(c);
   }
   function setInterim(text) {
     text = (text || '').trim();
@@ -1088,7 +721,6 @@
     c.live = text;
     if (text) touch();
     updCur();
-    if (!cl.on && !sx.on && !sx.closing && st.cur === c) liveCheck(c);
   }
   function flushInterim() { if (sx.on || sx.closing) return; if (st.cur && st.cur.live) { if (st.cur.lang === 'zh') asrLog('Chrome 原文（結束時還沒定稿）：' + st.cur.live.slice(0, 80)); addPiece(st.cur.live, st.cur.lang); } }
   function finalizeCur() {
@@ -1096,8 +728,6 @@
     if (!c) return;
     var text = joinTx(c.lang, c.base, c.live).trim();
     if (!text) { removeSeg(c); return; }
-    // v67：補標點小模型已經看過這一句（而且之後沒有新字），用補好標點的版本
-    if (c.pcOut && c.pcOut.base === c.base && !(c.live || '').trim() && c.pcOut.text) { text = c.pcOut.text; c.pcd = true; }
     c.src = text; c.final = true; c.dirty = false; c.finAt = Date.now(); c.cloud = cl.on || sx.on || sx.closing;
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
     if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c), true); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
@@ -1111,34 +741,10 @@
     var c = st.cur;
     if (!c || cl.pendingN || sx.closing) return;
     if (!st.running) { flushInterim(); finalizeCur(); return; }
-    // v80：Chrome 有時講到一半就不再送字（Jason 12/20 中文幾秒就停）：暫時字 2.5 秒都沒變，先把它定稿
-    if (c.live && !cl.on && !sx.on && st.rec && st.rec._local && Date.now() - (st.lastAct || 0) >= 2500 && !(pc && pc.busy)) {
-      var all = joinTx(c.lang, c.base, c.live).trim();
-      if (all) { asrLog('暫時字 2.5 秒沒變，先定稿：' + all.slice(-12)); commitLive(c, all, all.length, null, [], false); return; }
-    }
     if (!c.base || c.live) return;
     if (cl.on && cl.speechMs >= 250) return;   // 雲端：還在講
     if (Date.now() - (st.lastAct || 0) >= holdMs(c)) finalizeCur();
   }, 200);
-
-  // v80/v83：Chrome 內建聽打沒有新結果（可能卡住了）就重開，前面的字已經定稿，不會不見。
-  // v83：Jason 12/20 錄影，中文定稿一句後 Chrome 常常約 10 秒不再送字。定稿後 2 秒沒新結果就馬上重開
-  //（安靜時重開也沒關係），講到一半沒新結果 4 秒才重開。以前 6 秒＋等 1 秒太慢。
-  setInterval(function () {
-    var now = Date.now(), gap = now - (st.tickAt || now); st.tickAt = now;
-    if (st.running && gap > 1500) { asrLog('網頁被卡住 ' + gap + ' ms'); st.lastResult = now; return; }   // v84：網頁剛被卡住，Chrome 的字可能還在排隊，這次不算沒結果
-    var r = st.rec;
-    if (!st.running || !r || cl.on || sx.on || r._ended) return;
-    // v88：Google 雲端辨識不主動重開。Jason 12/20 聽打紀錄：雲端常要好幾秒才回字，重開反而把正在辨識的話丟掉；
-    // 雲端真的停了 Chrome 會自己結束（onend），那時再接上。只有本機辨識會一聲不響卡住，才需要這個看門狗。
-    if (!r._local || r._sherpa) return;
-    // v84：重開後的新辨識一直沒出字也要重開（Jason 12/20 文字檔：第二句後就完全停了，沒有接回來）
-    // v84：v83 的 2 秒太急，Chrome 雲端常要 1～3 秒才回字，重開反而把正在講的話丟掉（Jason：字用跳的）
-    // v94：本機模型剛啟動要一段時間才回字（Jason 12/20：cmn-Hant-TW 前三輪都在 8 秒被重開，28 秒的話全丟），出字前等 20 秒
-    var wait = !r._gotResult ? 20000 : r._afterFinal ? 5000 : 6000;
-    if (Date.now() - Math.max(st.lastResult || 0, st.lastStart || 0) < wait) return;
-    st.lastResult = Date.now(); swapRec(r, (wait / 1000) + ' 秒沒有新結果，重開');
-  }, 250);
 
   /* ---------- 存檔（重新整理也不會不見） ---------- */
   var saveTimer = null;
@@ -1163,58 +769,6 @@
   }
 
   /* ---------- 語音辨識 ---------- */
-  function checkAsrLocal(lang) {
-    if (!SR || typeof SR.available !== 'function') { st.asrLocal[lang] = 'none'; return Promise.resolve(); }
-    // v103：現在用簡中（zh-CN）時，每次檢查也看台灣繁中能不能用了，能用就自動換回繁中（Jason：簡中不是第一優先）
-    if (lang === 'zh' && recTag('zh') !== 'cmn-Hant-TW' && typeof SR.available === 'function') {
-      Promise.resolve(SR.available({ langs: ['cmn-Hant-TW'], processLocally: true })).then(function (a) {
-        if (a !== 'available' || recTag('zh') === 'cmn-Hant-TW') return;
-        store('zhTag', 'cmn-Hant-TW'); store('zhTry', '0'); asrLog('台灣繁中可以用了，中文本機改用 cmn-Hant-TW');
-        if (st.asrLocal.zh === 'available') toast('台灣繁中本機辨識可以用了，下一段開始改用繁中');
-        if (st.running && st.src === 'zh' && st.rec && st.rec._local && !st.rec._sherpa) restartRec();
-        renderChecks();
-      }, function () {});
-    }
-    if (st.localOff && st.localOff[lang]) return Promise.resolve();
-    return Promise.resolve(SR.available({ langs: [recTag(lang)], processLocally: true })).then(function (a) {
-      // v70：Chrome 有時對已經下載過的語言也回報「可下載」。這台裝置記得下載過的，就直接再裝一次
-      // （已經裝好時 Chrome 不會真的下載，也不用按按鈕）；下載過但失敗的語言不再顯示下載按鈕。
-      var mem = asrMem();
-      if (mem[lang] === 0 && a !== 'unavailable') a = 'unavailable';   // v79：這台電腦試過不能用（下載失敗或卡住沒出字）
-      if (a === 'downloadable' && mem[lang] === 1 && typeof SR.install === 'function') {
-        // v78：在背景重新接上，不要擋住開始（Chrome 會故意等幾秒，以前按開始要等 10 秒才出字）
-        if (!st.asrInstalling) st.asrInstalling = {};
-        if (!st.asrInstalling[lang]) {
-          st.asrInstalling[lang] = true;
-          Promise.resolve(SR.install({ langs: [recTag(lang)], processLocally: true })).then(function (ok) {
-            st.asrInstalling[lang] = false;
-            return Promise.resolve(SR.available({ langs: [recTag(lang)], processLocally: true })).then(function (a) {
-              var good = ok && a === 'available';   // v90：install 回 true 之後 Chrome 也要說 available 才算
-              asrLog('本機辨識重新接上 ' + recTag(lang) + '：install 回 ' + ok + '，Chrome 說 ' + a + (good ? '，下一段開始用本機' : '，先用雲端，可按「下載本機語音辨識」'));
-              if (st.asrLocal[lang] === 'failed') return;
-              st.asrLocal[lang] = good ? 'available' : 'downloadable';
-              if (!good) asrMemSet(lang, null);
-              renderChecks();
-            });
-          }, function (e) { st.asrInstalling[lang] = false; asrLog('本機辨識重新接上' + lang + '失敗：' + (e && e.message || e)); });
-        }
-        st.asrLocal[lang] = 'downloadable';
-        return;
-      }
-      st.asrLocal[lang] = a;
-      if (a === 'available') asrMemSet(lang, 1);
-    }).catch(function () { st.asrLocal[lang] = 'none'; });
-  }
-  // v89：Chrome 本機辨識的中文不一定認得 zh-TW（Jason 12/20：裝好後一開始就 language-not-supported）。
-  // 本機用的中文代碼依序試 zh-TW → cmn-Hant-TW → zh-CN（簡體再轉台灣繁體）；雲端一律用 zh-TW
-  var ZH_TAGS = ['zh-TW', 'cmn-Hant-TW', 'zh-Hant-TW', 'zh-CN', 'cmn-Hans-CN', 'zh'];   // 本機中文可用的代碼
-  function recTag(lang) { if (lang !== 'zh') return LANGS[lang].rec; var t = load('zhTag', 'zh-TW'); return ZH_TAGS.indexOf(t) >= 0 ? t : 'zh-TW'; }
-  function asrMem() { try { return JSON.parse(load('asrInst', '{}')) || {}; } catch (e) { return {}; } }
-  // v87：清掉 v79–v86 記住的「本機辨識不能用」，改回已安裝，重新打開網頁就再試本機辨識
-  (function () { if (load('asrFix87', '')) return; var m = asrMem(), ch = false; Object.keys(m).forEach(function (k) { if (m[k] === 0) { m[k] = 1; ch = true; } }); if (ch) store('asrInst', JSON.stringify(m)); store('asrFix87', '1'); })();
-  function asrMemSet(lang, v) { var m = asrMem(); if (v === null) delete m[lang]; else m[lang] = v; store('asrInst', JSON.stringify(m)); }
-
-  // 本機辨識在這頁不能用：這個語言改用 Google 雲端辨識，直到重新整理
   // v82：聽打紀錄（除錯用）：最近 60 件事，設定裡看得到
   var alog = [];
   function asrLog(m) {
@@ -1222,276 +776,14 @@
     alog.push(t + ' ' + m); if (alog.length > 60) alog.shift();
     var el = $('#asrLog'); if (el) el.textContent = alog.slice().reverse().join('\n');
   }
-  function localFail(lang) { asrLog('本機辨識不能用，改用 Google 雲端（' + lang + '）');   // v87：只在這次打開網頁有效，不再記住（v79 把 Jason 的中文誤判成不能用）
-    st.asrLocal[lang] = 'failed'; st.localOff = st.localOff || {}; st.localOff[lang] = true; }
-  // v84：重開辨識：先 abort 舊的，等它真的結束（最多 0.8 秒）再開新的。
-  // 舊的還沒結束就開新的，Chrome 有時新的收不到音，連續幾次後整個停掉（Jason 12/20：只出兩句就回到「開始」）
-  function swapRec(r, why) {
-    if (why) asrLog('#' + r._id + ' ' + why);
-    if (st.rec === r) st.rec = null;
-    r._retry = true;
-    var done = false;
-    function go() { if (done) return; done = true; if (st.running && !st.rec) startRec(); }
-    r._onEnded = go;
-    try { r.abort(); } catch (e) {}
-    setTimeout(go, 800);
-  }
-  function startRec() {
-    var lang = st.src;
-    // v104：中文可以選 Google 雲端辨識（Jason 要跟本機比準度），勾了就不用本機
-    if (lang === 'zh' && zhEng() === 'sherpa') { startSherpa(); return; }   // v105：中文用 sherpa-onnx（瀏覽器裡跑的開源模型）
-    var r = new SR();
-    var local0 = st.asrLocal[lang] === 'available' && !(lang === 'zh' && zhEng() === 'cloud');
-    r.lang = local0 ? recTag(lang) : LANGS[lang].rec; st.icut = '';
-    r.continuous = true;
-    r.interimResults = true;
-    r.maxAlternatives = 1;
-    var local = local0;
-    if (local && 'processLocally' in r) r.processLocally = true;
-    r._local = local;
-    r._id = (st.recN = (st.recN || 0) + 1); r._n = 0;
-    asrLog('#' + r._id + ' 開始 ' + r.lang + (local ? ' 本機' : ' 雲端') + (pcActive() ? '，補標點開' : ''));
-
-    r.onresult = function (e) {
-      if (st.rec !== r) return;
-      // v87：暫時字要把「所有」還沒定稿的結果接起來，不能只看 resultIndex 後面的。
-      // Chrome 雲端中文常有兩段暫時結果，只改第二段時 resultIndex 指在第二段，以前第一段就不見了；
-      // 之後重開時第一段沒定稿，整段字就丟掉（Jason 12/20 錄影：下面那行一直被整段換掉）
-      var interim = ''; r._fin = r._fin || {};
-      for (var i = 0; i < e.results.length; i++) {
-        var res = e.results[i], tr = lang === 'en' ? res[0].transcript : normCJK(res[0].transcript);
-        if (lang === 'zh') tr = toTW(tr, true);   // v89：中文一律轉台灣繁體（本機可能回簡體）
-        if (res.isFinal) {
-          if (r._fin[i]) continue;   // 這一段已經定稿處理過
-          r._fin[i] = 1;
-          if (lang === 'zh') asrLog('#' + r._id + ' Chrome 原文：' + res[0].transcript.slice(0, 80));   // v95：看錯字是 Chrome 給的，還是網頁改的
-          if (st.icut) { tr = cutPrefix(st.icut, tr); st.icut = ''; }   // v69：前面已經先定稿的字拿掉
-          if (tr) addPiece(tr); else if (st.cur) { st.cur.live = ''; updCur(); }
-        }
-        else interim += tr;
-      }
-      if (st.icut) interim = cutPrefix(st.icut, interim);
-      setInterim(interim);
-      r._afterFinal = !interim;   // v83：這次結果以定稿收尾、沒有暫時字
-      st.quickEnds = 0; st.retries = 0; st.hangs = 0; st.mute = 0;
-      if (!r._gotResult) asrLog('#' + r._id + ' 第一次出字'); r._n++;
-      r._gotResult = true; st.lastResult = Date.now();
-    };
-    r.onerror = function (e) {
-      asrLog('#' + r._id + ' 錯誤 ' + e.error + (st.rec !== r ? '（舊的）' : ''));
-      if (st.rec !== r) return;
-      var err = e.error;
-      if (err === 'no-speech' || err === 'aborted') return;
-      if (err === 'service-not-allowed' && r._local) { localFail(lang); return; }
-      if (err === 'language-not-supported' && r._local && lang === 'zh') {   // v89：換下一個中文代碼，要再按一次下載
-        var nx = ZH_TAGS[ZH_TAGS.indexOf(r.lang) + 1];
-        localFail(lang);
-        if (nx) { store('zhTag', nx); asrMemSet('zh', null); st.asrLocal.zh = 'downloadable'; delete st.localOff.zh; asrLog('中文本機辨識不認得 ' + r.lang + '，下次試 ' + nx); toast('中文本機辨識要換一種下載，請到「設定與檢查」按「下載本機語音辨識」，現在先用 Google 雲端'); }
-        else asrLog('中文本機辨識三種代碼都不行，用 Google 雲端');
-        renderChecks(); return;
-      } // 本機不行就改用雲端，onend 會重開
-      // 剛切換或剛開始時，上一個收音可能還沒放掉麥克風：本機辨識改用 Google 雲端，其他的稍等再試，最多 3 次
-      var fresh = Date.now() - Math.max(st.lastStart || 0, st.switchedAt || 0) < 6000;
-      if (fresh && (err === 'audio-capture' || err === 'not-allowed' || err === 'service-not-allowed' || err === 'language-not-supported' || err === 'network')) {
-        if (r._local) { localFail(lang); return; }
-        if ((st.retries = (st.retries || 0) + 1) <= 3) { r._retry = true; return; }
-      }
-      if (err === 'not-allowed' || err === 'service-not-allowed') {
-        stopAll(IS_IOS
-          ? '麥克風或語音辨識被擋住了。請重新整理後再按開始，跳出詢問時按「允許」。若沒有詢問，到 iPhone「設定」的 Safari 設定把「麥克風」改成允許，並確認 Siri 或「聽寫」有開啟。'
-          : '麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許，再按開始。');
-        return;
-      }
-      if (err === 'audio-capture') { stopAll(IS_IOS ? '拿不到麥克風。請確認沒有其他 App 正在用麥克風（例如通話或錄音）。' : '找不到麥克風。請確認麥克風有接好，Windows 的麥克風權限有開。（audio-capture）'); return; }
-      if (err === 'network') { setStatus('語音辨識連不上網路，正在重試…'); return; }
-      if (err === 'language-not-supported') { stopAll('這台電腦的 Chrome 不支援' + LANGS[lang].label + '語音辨識。'); return; }
-      setStatus('語音辨識出了點問題（' + err + '），正在重試…');
-    };
-    r.onend = function () {
-      r._ended = true;
-      if (r._onEnded) setTimeout(r._onEnded, 50);
-      asrLog('#' + r._id + ' 結束，共 ' + r._n + ' 次結果' + (st.rec !== r ? '（舊的）' : ''));
-      if (st.rec !== r) return;
-      flushInterim();
-      if (!st.running) return;
-      // Chrome 常常自己停掉，這裡自動接上；短時間內一直停就放棄
-      if (!r._gotResult && Date.now() - st.lastStart < 1500) st.quickEnds++; else st.quickEnds = 0;
-      // 本機辨識一開就停（常見於剛切換過來）：這個語言先改用 Google 雲端辨識
-      if (r._local && st.quickEnds >= 2) localFail(lang);
-      if (st.quickEnds > 10) { stopAll('語音辨識一直中斷，請檢查網路和麥克風後再按開始。'); return; }
-      setTimeout(function () { if (st.running && st.rec === r) startRec(); }, (st.quickEnds || r._retry) ? 500 : 50);
-    };
-
-    r.onaudiostart = function () { r._audio = true; asrLog('#' + r._id + ' 開始收音'); };
-    // v77：本機辨識聽到聲音卻一直沒出字：20 秒後（v94 從 8 秒改成 20 秒）改用 Google 雲端辨識
-    // 雲端辨識不重開（v88），只記在聽打紀錄
-    r.onspeechstart = function () {
-      asrLog('#' + r._id + ' 聽到聲音');
-      if (r._speechT) return;
-      r._speechT = setTimeout(function () {
-        if (st.rec !== r || !st.running || r._gotResult || r._ended) return;
-        if (!r._local) { asrLog('#' + r._id + ' 聽到聲音 20 秒還沒出字（雲端，繼續等）'); return; }   // v88：雲端不重開
-        asrLog('#' + r._id + ' 聽到聲音 20 秒沒出字，重開');
-        if (r._local) { localFail(lang); toast(LANGS[lang].label + '的本機辨識沒有出字，改用 Google 雲端辨識'); }
-        else if ((st.mute = (st.mute || 0) + 1) >= 2) toast('聽得到聲音，但 Chrome 的' + LANGS[lang].label + '語音辨識沒有出字。可以把聲音開大一點，或改用 Soniox 串流辨識。');
-        swapRec(r);
-      }, 20000);   // v94：8 秒太急
-    };
-    st.rec = r;
-    st.lastStart = Date.now();
-    try { r.start(); } catch (e) { /* 已在進行中 */ }
-    // 看門狗：4 秒還沒開始收音（剛從雲端切回來時，Chrome 可能卡住不動），就重開一次
-    setTimeout(function () {
-      if (st.rec !== r || !st.running || r._audio || r._gotResult || r._ended) return;
-      st.hangs = (st.hangs || 0) + 1; asrLog('#' + r._id + ' 沒開始收音，重開（第 ' + st.hangs + ' 次）');
-      if (st.hangs > 15) { stopAll('內建語音辨識一直沒有開始收音，請按「開始」再試一次。'); return; }
-      if (r._local) localFail(lang);   // v79：本機辨識卡住一次就改用 Google 雲端
-      setStatus('正在重新接上內建語音辨識…');
-      swapRec(r);
-    }, r._local ? 3000 : 4000);
-    updateStatus();
-  }
 
 
-  /* ---------- v105：sherpa-onnx 中文辨識（開源串流模型，用 WebAssembly 在瀏覽器裡跑，聲音不外傳） ---------- */
-  // Jason 12/21：Chrome 本機和 Google 雲端的中文同音字常錯，想試 sherpa-onnx + OpenCC。
-  // 程式：vendor/sherpaw（@sherpaw/asr 0.3.0，Apache-2.0，sherpa-onnx 的瀏覽器包裝，asr.wasm 約 14 MB）
-  // 模型：k2-fsa 的 streaming zipformer multi-zh-hans（int8，約 72 MB），從 Hugging Face 下載後存在瀏覽器快取 mt-sherpa-v1
-  // 模型輸出簡體、沒有標點：簡轉台灣繁體只換字（toTW 第二個參數），標點交給補標點小模型
-  var ZH_ENG_NAME = { chrome: 'Chrome 本機', cloud: 'Google 雲端', sherpa: 'sherpa-onnx' };
-  function zhEng() { var v = load('zhEng', ''); if (ZH_ENG_NAME[v]) return v; return load('zhCloud', '') === '1' ? 'cloud' : 'chrome'; }
-  var SH_BASE = 'https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/';
-  var SH_FILES = [['encoder.onnx', 'encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx', 70109350],
-                  ['decoder.onnx', 'decoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx', 1308688],
-                  ['joiner.onnx', 'joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx', 1033416],
-                  ['tokens.txt', 'tokens.txt', 18626]];
-  var sh = { state: '', pct: 0, err: '', p: null, mod: null, rec: null };
+  /* ---------- 刪掉不再用的下載 ---------- */
   // v111：v107 起中文不再用 sherpa-onnx，以前下載的 72 MB 模型刪掉（品質檢查第 8 項）
   try { if (self.caches && caches.delete) caches.delete('mt-sherpa-v1').catch(function () {}); } catch (e) {}
-  function shProgress(pct) {
-    if (pct === sh.pct) return; sh.pct = pct;
-    var e = $('#shState'); if (e) e.textContent = sh.state === 'loading' ? '下載中 ' + pct + '%' : '';
-    if (st.running && st.src === 'zh' && st.rec && st.rec._sherpa && !st.rec._go) setStatus('sherpa-onnx 中文模型下載中 ' + pct + '%（只要下載一次）');
-    renderChecks();
-  }
-  function shGet(cache, f, done, total) {
-    var url = SH_BASE + f[1];
-    return (cache ? cache.match(url) : Promise.resolve(null)).then(function (hit) {
-      if (hit) return hit.arrayBuffer().then(function (b) { done.n += f[2]; shProgress(Math.round(done.n * 100 / total)); return new Uint8Array(b); });
-      return fetch(url).then(function (res) {
-        if (!res.ok) throw new Error('下載 ' + f[1] + ' 失敗（' + res.status + '）');
-        var rd = res.body && res.body.getReader ? res.body.getReader() : null;
-        var ready = rd ? (function pump(parts, got) {
-          return rd.read().then(function (x) {
-            if (x.done) return parts;
-            parts.push(x.value); got += x.value.length;
-            shProgress(Math.min(99, Math.round((done.n + got) * 100 / total)));
-            return pump(parts, got);
-          });
-        })([], 0).then(function (parts) { return new Blob(parts); }) : res.blob();
-        return ready.then(function (blob) {
-          done.n += f[2];
-          if (cache) cache.put(url, new Response(blob)).catch(function () {});
-          return blob.arrayBuffer();
-        }).then(function (b) { return new Uint8Array(b); });
-      });
-    });
-  }
-  function shLoad() {
-    if (sh.p) return sh.p;
-    sh.state = 'loading'; sh.err = ''; shProgress(0);
-    var t0 = Date.now(); asrLog('sherpa-onnx：開始載入');
-    var total = SH_FILES.reduce(function (a, f) { return a + f[2]; }, 0), done = { n: 0 };
-    sh.p = (self.caches ? caches.open('mt-sherpa-v1').catch(function () { return null; }) : Promise.resolve(null)).then(function (cache) {
-      var files = [];
-      return SH_FILES.reduce(function (pr, f) {   // 一個一個下載，進度才準
-        return pr.then(function () { return shGet(cache, f, done, total).then(function (u8) { files.push([f[0], u8]); }); });
-      }, Promise.resolve()).then(function () {
-        asrLog('sherpa-onnx：模型檔好了（' + Math.round((Date.now() - t0) / 1000) + ' 秒），啟動中');
-        return import('./vendor/sherpaw/index.js');
-      }).then(function (lib) {
-        return lib.initASRModule().then(function (mod) {
-          files.forEach(function (f) { mod.FS_createDataFile('/', f[0], f[1], true, true, true); });
-          sh.mod = mod;
-          sh.rec = lib.createOnlineRecognizer(mod, { modelConfig: { debug: 0 } });
-          sh.state = 'ready'; sh.pct = -1; shProgress(100);   // v106：一定要更新一次，旁邊的「下載中 100%」才會拿掉
-          asrLog('sherpa-onnx：可以用了（共 ' + Math.round((Date.now() - t0) / 1000) + ' 秒）');
-          renderChecks();
-          return sh.rec;
-        });
-      });
-    }).catch(function (e) {
-      sh.state = 'error'; sh.err = (e && e.message) || String(e); sh.p = null;
-      asrLog('sherpa-onnx：載入失敗 ' + sh.err); renderChecks();
-      throw e;
-    });
-    return sh.p;
-  }
-  // 做成跟 SpeechRecognition 一樣的樣子（stop／abort／_local），讓重開、停止、看門狗的程式照常運作
-  function startSherpa() {
-    var r = { _sherpa: true, _local: true, lang: 'sherpa-onnx', _n: 0 };
-    r._id = (st.recN = (st.recN || 0) + 1);
-    var ms = null, ctx = null, proc = null, stream = null, last = '';
-    function end(why) {
-      if (r._ended) return; r._ended = true;
-      try { if (proc) { proc.onaudioprocess = null; proc.disconnect(); } } catch (e) {}
-      try { if (ctx) ctx.close(); } catch (e) {}
-      try { if (ms) ms.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
-      try { if (stream) stream.free(); } catch (e) {}
-      asrLog('#' + r._id + ' 結束（' + why + '），共 ' + r._n + ' 次結果');
-      if (r._onEnded) setTimeout(r._onEnded, 50);
-    }
-    r.stop = function () { end('停止'); };
-    r.abort = function () { end('重開'); };
-    st.rec = r; st.lastStart = Date.now(); st.icut = '';
-    asrLog('#' + r._id + ' 開始 sherpa-onnx' + (pcActive() ? '，補標點開' : ''));
-    if (sh.state !== 'ready') setStatus('sherpa-onnx 中文模型' + (sh.state === 'loading' ? '下載中 ' + sh.pct + '%' : '準備中') + '（只要下載一次）');
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { stopAll('這個瀏覽器不能錄音'); return; }
-    Promise.all([shLoad(), navigator.mediaDevices.getUserMedia({ audio: micConstraints() })]).then(function (x) {
-      ms = x[1];
-      if (r._ended || st.rec !== r || !st.running) { end('已經停了'); return; }
-      var rec = x[0], AC = window.AudioContext || window.webkitAudioContext;
-      stream = rec.createStream();
-      ctx = new AC();
-      var src = ctx.createMediaStreamSource(ms);
-      proc = ctx.createScriptProcessor(4096, 1, 1);
-      var mute = ctx.createGain(); mute.gain.value = 0;
-      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
-      if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
-      r._go = true; r._audio = true; asrLog('#' + r._id + ' 開始收音（' + ctx.sampleRate + ' Hz）');
-      updateStatus();
-      proc.onaudioprocess = function (e) {
-        if (r._ended || st.rec !== r) return;
-        stream.acceptWaveform(CR, downsample(e.inputBuffer.getChannelData(0), ctx.sampleRate));
-        while (rec.isReady(stream)) rec.decode(stream);
-        var raw = (rec.getResult(stream).text || '').trim();
-        var endp = rec.isEndpoint(stream);
-        if (raw !== last) {
-          last = raw;
-          if (raw) {
-            var tw = toTW(normCJK(raw.toLowerCase()), true);
-            if (!r._gotResult) asrLog('#' + r._id + ' 第一次出字'); r._gotResult = true; r._n++;
-            st.lastResult = Date.now(); st.quickEnds = 0;
-            setInterim(st.icut ? cutPrefix(st.icut, tw) : tw);
-          }
-        }
-        if (endp) {
-          if (raw) {
-            asrLog('#' + r._id + ' sherpa 原文：' + raw.slice(0, 80));
-            var fin = toTW(normCJK(raw.toLowerCase()), true);
-            if (st.icut) { fin = cutPrefix(st.icut, fin); st.icut = ''; }
-            if (fin) addPiece(fin); else if (st.cur) { st.cur.live = ''; updCur(); }
-          }
-          rec.reset(stream); last = '';
-        }
-      };
-    }).catch(function (e) {
-      if (r._ended || st.rec !== r) return;
-      var m = (e && e.name === 'NotAllowedError') ? '麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許，再按開始。'
-            : 'sherpa-onnx 沒辦法啟動：' + ((e && e.message) || e) + '。可以在「設定與檢查」把中文改回 Chrome 本機或 Google 雲端。';
-      end('失敗'); stopAll(m);
-    });
-  }
+  // v117：Jason 12/21：日文、英文、混講固定 Soniox 聽打＋Claude 翻譯，Chrome 內建聽打、內建翻譯和補標點小模型都拿掉；
+  // 以前下載的補標點模型（transformers-cache，約 289 MB）刪掉
+  try { if (self.caches && caches.delete) caches.delete('transformers-cache').catch(function () {}); } catch (e) {}
 
   /* ---------- OpenAI 雲端辨識：網頁自己錄音，有停頓就切一段送去轉文字 ---------- */
   var OA_MODEL = 'gpt-transcribe';
@@ -1502,7 +794,7 @@
   // v109：Jason 12/21「日文 英文 中文 混講 各自記錄自己的 聽打 和 翻譯 設定值」：存成 mt.asr.ja、mt.engine.en…，還沒存過就用舊的共用值
   function lload(k, d) { var l = (typeof st !== 'undefined' && st && st.src) || 'ja'; return load(k + '.' + l, load(k, d)); }
   function lstore(k, v) { store(k + '.' + ((st && st.src) || 'ja'), v); }
-  function asrMode() { if (IS_IOS || !HAS_TR) return 'soniox'; return lload('asr', 'browser') === 'soniox' ? 'soniox' : 'browser'; }
+  function asrMode() { return 'soniox'; }   // v117：一律 Soniox 串流辨識
   function oaKey() { return (load('okey', '') || '').trim(); }
   var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
              noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja',
@@ -2027,17 +1319,13 @@
     var mode = asrMode(), cloudMode = mode === 'openai';
     if (cloudMode && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (mode === 'soniox' && !sxKey()) { askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰'); return; }
-    if (mode === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome，或在「設定與檢查」改用 Soniox 串流辨識'); return; }
     st.running = true; st.stopMsg = '';
     st.quickEnds = 0; st.retries = 0; st.hangs = 0;
     $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停止';
     clearEmpty();
-    if (engine() === 'chrome') { if (st.src === 'mix') { getTranslator('ja'); getTranslator('en'); } else if (st.src !== 'zh') getTranslator(st.src); }
-    else if (engine() === 'soniox') {}
-    else { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
+    if (engine() === 'claude') { loadSDK().catch(function () {}); if (!claudeKey()) askKey('還沒填金鑰，先記下原文；貼上你自己的金鑰後就會開始翻'); }
     if (mode === 'soniox') startSoniox();
     else if (cloudMode) startCloud();
-    else startRecSoon();
     keepAwake();
   }
   function stopAll(msg) {
@@ -2057,24 +1345,8 @@
   function restartRec() {
     if (sx.on) { sxSwitchLang(); return; }
     if (cl.on) { cutClip(true); cl.lang = st.src; return; }
-    var r = st.rec; st.rec = null;
-    flushInterim(); finalizeCur();
-    // v111：等舊的辨識真的結束（最多 0.8 秒）再開新的，跟 swapRec 一樣（品質檢查第 4 項：換日文、英文時 Chrome 有時收不到音）
-    if (!r || r._ended) { startRecSoon(); return; }
-    var done = false;
-    var go = function () { if (done) return; done = true; if (st.running && !st.rec) startRecSoon(); };
-    r._onEnded = go;
-    try { r.abort(); } catch (e) {}
-    setTimeout(go, 800);
   }
 
-  // v78：已經知道這個語言能不能本機辨識就馬上開始；還不知道最多等 0.8 秒，不然先用 Google 雲端
-  function startRecSoon() {
-    var lang = st.src, go = false;
-    var fire = function () { if (go) return; go = true; if (st.running && !st.rec) startRec(); };
-    if (st.asrLocal[lang] !== undefined && st.asrLocal[lang] !== 'downloading') { fire(); checkAsrLocal(lang); return; }
-    checkAsrLocal(lang).then(fire); setTimeout(fire, 800);
-  }
   function keepAwake() {
     if (!navigator.wakeLock || st.wake) return;
     navigator.wakeLock.request('screen').then(function (w) { st.wake = w; w.addEventListener('release', function () { st.wake = null; }); }).catch(function () {});
@@ -2082,72 +1354,15 @@
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && st.running) keepAwake(); });
 
   /* ---------- 狀態顯示 ---------- */
-  function trLabel(lang) {
-    var s = st.trState[lang];
-    if (!HAS_TR) return ['bad', '這台裝置沒有（手機、平板請用 Claude 雲端翻譯）'];
-    if (s === 'available') return ['ok', '已就緒' + (st.target[lang] === 'zh' ? '（只能翻成簡體中文）' : '')];
-    if (s === 'downloadable') return ['mid', '還沒下載，請按下面的「下載翻譯模型」'];
-    if (s === 'downloading') return ['mid', '下載中'];
-    if (s === 'unavailable') return ['bad', '這台電腦不支援（Chrome 需要約 16 GB 記憶體、22 GB 空間）'];
-    if (s === 'error') return ['bad', '無法啟動翻譯模型'];
-    if (s) return ['mid', s];
-    return ['mid', '檢查中…'];
-  }
-  function asrLabel(lang) {
-    var a = st.asrLocal[lang];
-    if (!SR) return ['bad', '不支援'];
-    if (lang === 'zh' && zhEng() === 'cloud') return ['mid', 'Google 雲端（你選的，聲音會送到 Google）'];
-    if (lang === 'zh' && zhEng() === 'sherpa') return sh.state === 'ready' ? ['ok', 'sherpa-onnx（在瀏覽器裡跑，聲音不外傳）'] : sh.state === 'error' ? ['bad', 'sherpa-onnx 載入失敗：' + sh.err] : ['mid', 'sherpa-onnx 模型' + (sh.state === 'loading' ? '下載中 ' + sh.pct + '%' : '還沒下載')];
-    if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
-    if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
-    if (a === 'downloading') { if (lang === 'zh' && st.zhDl) return ['mid', '本機辨識下載中（' + (st.zhDl.t === 'zh-CN' ? '簡體' : '台灣繁體') + '，已等 ' + Math.round((Date.now() - st.zhDl.at) / 1000) + ' 秒；Chrome 不給進度，最多約 30 秒）']; return ['mid', 'Google 雲端（本機辨識準備中）']; }
-    if (a === 'unavailable' && !IS_IOS) return ['mid', 'Google 雲端（這台電腦的本機辨識不能用）'];
-    if (a === 'failed') return ['mid', 'Google 雲端（本機辨識這次不能用，重新整理後再試）'];
-    if (IS_IOS) return ['ok', 'iPhone 內建語音辨識，需要網路；停頓時會自己停，網頁會自動接上'];
-    return ['mid', 'Chrome 內建，透過 Google 雲端辨識（需要網路）'];
-  }
   function renderChecks() {
-    renderPcTip();
-    var html = '';
     var NOW = '（現在用這個）';
-    function sub(cls, text) { return li(cls + ' sub', text); }
-    function worst(a, b) { return a === 'bad' || b === 'bad' ? 'bad' : a === 'mid' || b === 'mid' ? 'mid' : 'ok'; }
-    // 聽打
-    if (IS_IOS) {
-      html += '<li class="grp">聽打</li>' + li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰'));
-      html += '<li class="grp">翻譯</li>' + li(sxKey() ? 'ok' : 'mid', 'Soniox 串流翻譯：' + (sxKey() ? '可以用' : '還沒填 Soniox 金鑰') + (engine() === 'soniox' ? NOW : ''));
-      html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯（日文、英文）：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填 Claude 金鑰') + (engine() === 'claude' ? NOW : ''));
-      html += '<li class="grp">會後摘要</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰'));
-      $('#checks').innerHTML = html; return;
-    }
-    html += '<li class="grp">聽打</li>';
-    html += li(SR ? 'ok' : 'bad', (IS_IOS ? 'iPhone' : 'Chrome') + ' 內建語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome') + (SR && asrMode() === 'browser' ? NOW : ''));
-    if (SR) ['ja', 'en'].forEach(function (l) {   // v107：中文只用 Soniox
-      var a = asrLabel(l); a = [a[0], a[1] + '；不分說話者'];   // v68：Chrome 內建三種語言都不分說話者
-      html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
-    });
-    if (SR) html += sub(pc.state === 'error' ? 'bad' : pcActive() ? 'ok' : 'mid', '補標點小模型：' + (pc.state === 'ready' ? '已開啟' + pcSize() : pc.state === 'loading' ? (pc.cached ? '載入中' : '下載中 ' + pc.pct + '%') : pc.state === 'error' ? '載不起來，用停頓斷句' : pc.state === 'checking' ? '檢查中' : '還沒下載（按下面的「下載補標點小模型」）'));
-    html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰') + (asrMode() === 'soniox' ? NOW : ''));
-    // 翻譯
-    html += '<li class="grp">翻譯</li>';
-    var tj = trLabel('ja'), te = trLabel('en');
-    if (!HAS_TR) html += li('bad', 'Chrome 內建翻譯：' + tj[1]);
-    else {
-      html += li(worst(tj[0], te[0]), 'Chrome 內建翻譯' + (engine() === 'chrome' ? NOW : ''));
-      html += sub(tj[0], '日文 → 中文：' + tj[1]);
-      html += sub(te[0], '英文 → 中文：' + te[1]);
-    }
-    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯（日文、英文）：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填 Claude 金鑰') + (engine() === 'claude' ? NOW : ''));
-    html += li(sxKey() && asrMode() === 'soniox' ? 'ok' : 'mid', 'Soniox 串流翻譯：' + (asrMode() === 'soniox' ? (sxKey() ? '可以用' : '還沒填 Soniox 金鑰') : '要配 Soniox 串流辨識') + (engine() === 'soniox' ? NOW : ''));
-    html += '<li class="grp">會後摘要</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude：' + (claudeKey() ? '已填金鑰，用 ' + MODELS[claudeModel()].replace(/（.*/, '') : '還沒填金鑰'));
+    var cm = MODELS[claudeModel()].replace(/（.*/, '');
+    var html = '<li class="grp">聽打</li>' + li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰'));
+    html += '<li class="grp">翻譯（日文、英文、混講）</li>';
+    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + cm : '還沒填 Claude 金鑰') + (engine() === 'claude' ? NOW : ''));
+    html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流翻譯（備用）：' + (sxKey() ? '可以用' : '還沒填 Soniox 金鑰') + (engine() === 'soniox' ? NOW : ''));
+    html += '<li class="grp">會後摘要</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude：' + (claudeKey() ? '已填金鑰，用 ' + cm : '還沒填金鑰'));
     $('#checks').innerHTML = html;
-    var need = HAS_TR && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable' || st.trState.ja === 'error' || st.trState.en === 'error');
-    $('#prepTr').hidden = !HAS_TR;
-    $('#prepTr').disabled = !need;
-    $('#prepTr').textContent = need ? '下載翻譯模型（日、英）' : '翻譯模型已處理';
-    // v90：按鈕一直留著（Jason：Chrome 說還要下載，網頁卻把按鈕藏起來了）
-    var asrNeed = SR && typeof SR.install === 'function' && !IS_IOS;
-    $('#prepAsr').hidden = !asrNeed;
   }
   function li(cls, text) { var k = cls.split(' ')[0]; return '<li class="' + cls + '">' + (k === 'ok' ? '✓ ' : k === 'bad' ? '✗ ' : '• ') + esc(text) + '</li>'; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -2156,7 +1371,6 @@
   function updateStatus() {
     var L = LANGS[st.src].label;
     if (IS_IOS) {   // iPhone：一行就好
-      var isx = asrMode() === 'soniox';
       var miss = [sxKey() ? '' : 'Soniox', engine() === 'claude' && !claudeKey() ? 'Claude' : ''].filter(Boolean);   // v116：Soniox 聽打＋Claude 翻譯時兩把金鑰都要
       var a = cl.sentSec / 60 * OA_PRICE + sxAsrUsd(), tr = sxTrUsd() + cu.usd, s = (st.running ? '正在聽' : '') + L + '｜';
       if (miss.length) s += '還沒填 ' + miss.join('、') + ' 金鑰';
@@ -2164,28 +1378,23 @@
       else s += '辨識 ' + usd$(a) + '・翻譯 ' + usd$(tr) + '・合計 ' + usd$(a + tr);
       setStatus(s, true); return;
     }
-    var t = trLabel(soloLang(st.src) ? 'ja' : st.src);
     var parts = [];
-    if (st.running) parts.push('正在聽' + L + (sx.on ? '（Soniox 串流辨識，' + sxCost() + '）' : cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : st.rec && st.src !== 'zh' ? '（' + (st.rec._local ? '本機辨識，' : '') + '不分說話者）' : st.rec && st.rec._local ? '（本機辨識）' : ''));
+    if (st.running) parts.push('正在聽' + L + (sx.on ? '（Soniox 串流辨識，' + sxCost() + '）' : cl.on ? '（OpenAI 雲端辨識，' + cloudCost() + '）' : ''));
     else if (asrMode() === 'soniox') parts.push('對方說' + L + '，按開始（Soniox 串流辨識' + (sxKey() ? '' : '，還沒填金鑰') + (sx.sec ? '；' + sxCost() : '') + '）');
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
-    else parts.push('對方說' + L + '，按開始' + (asrMode() === 'browser' && st.src !== 'zh' ? '（Chrome 內建，不分說話者）' : ''));
     if (!st.running && st.stopMsg) parts.unshift('已停止：' + st.stopMsg);   // v84：自己停掉的原因一直留著，不會被蓋掉
-    if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯' + (asrMode() === 'browser' ? '，不分說話者' : ''));
+    if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯');
     else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯' + (sx.trChars ? '（約 ' + money(sxTrUsd()) + '）' : ''));
     else if (engine() === 'claude') parts.push('翻譯：Claude 雲端翻譯（' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '，' + claudeCost() : '') : '，還沒填金鑰') + '）');
-    else parts.push('翻譯：' + (t[0] === 'ok' ? 'Chrome 內建，就緒' : t[1]) + (cu.calls ? '（Claude 雲端翻譯已花約 ' + money(cu.usd) + '）' : ''));
     var oaUsd = cl.sentSec / 60 * OA_PRICE + sxUsd();
     if ((cu.calls || sx.trChars) && (cl.sentSec || sx.sec)) parts.push('合計約 ' + money(oaUsd + cu.usd));
     setStatus(parts.join(' ｜ '));
   }
   function checkBrowser() {
     if (asrMode() === 'soniox' && !sxKey()) {
-      banner(IS_IOS ? 'iPhone 用 Soniox 串流辨識和翻譯。請先按下方「設定」，填入你的 Soniox API 金鑰。' : '已選 Soniox 串流辨識。請先按下方「' + SET + '」，填入你的 Soniox API 金鑰。');
-    } else if (!SR && asrMode() === 'browser') {
-      banner('這個瀏覽器沒有語音辨識功能。請用電腦版 Chrome、Android 的 Chrome，或 iPhone 的 Safari（iOS 14.5 以上）打開。');
+      banner('聽打用 Soniox 串流辨識。請先按下方「' + SET + '」，填入你的 Soniox API 金鑰。');
     } else if (engine() === 'claude' && !claudeKey()) {
-      banner((HAS_TR || IS_IOS ? '' : '這台裝置沒有 Chrome 內建翻譯，所以用 Claude 雲端翻譯。') + '請先按下方「' + SET + '」，填入你的 Claude API 金鑰。');
+      banner('日文、英文用 Claude 雲端翻譯。請先按下方「' + SET + '」，填入你的 Claude API 金鑰。');
     } else banner('');
   }
 
@@ -2196,16 +1405,15 @@
     // v110：換語言前，先用舊語言的設定把講到一半的句子定稿（品質檢查第 1 項：以前先換語言才定稿，翻譯方式用錯，譯文往後錯一句）
     if (changed && st.running) {
       if (sx.on) sxFlush(true, true); else if (!cl.on) { flushInterim(); finalizeCur(); }
-      // 等 Soniox 譯文的句子，連線換掉後就等不到了：有 Chrome 內建翻譯就交給它翻
-      if (sx.tq.length && HAS_TR && !IS_IOS) { sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'chrome'; finalsQ.push(t); } }); sx.tq = []; sx.tnf = ''; pump(); }
+      // 等 Soniox 譯文的句子，連線換掉後就等不到了：有 Claude 金鑰就交給 Claude 翻（v117：Chrome 內建翻譯拿掉了）
+      if (sx.tq.length && claudeKey()) { sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'claude'; finalsQ.push(t); } }); sx.tq = []; sx.tnf = ''; pump(); }
     }
     st.src = lang; store('src', lang);
     // v109：每種語言有自己的聽打、翻譯設定；換語言時聽打方式不同，就停掉再用新的方式開始
     if (changed) {
-      if (sxOnlyLang(lang) && asrMode() !== 'soniox') { lstore('asr', 'soniox'); if (fromUser) toast(LANGS[lang].label + '要用 Soniox 串流辨識，聽打一起換過去'); }   // 中文、混講只用 Soniox
       renderAsr(); renderEngine();
       var asr1 = asrMode();
-      if (asr1 !== asr0 || engine() !== eng0) asrLog('換到' + LANGS[lang].label + '：聽打 ' + asrName(asr1) + '，翻譯 ' + (engine() === 'soniox' ? 'Soniox 串流翻譯' : 'Chrome 內建翻譯'));
+      if (asr1 !== asr0 || engine() !== eng0) asrLog('換到' + LANGS[lang].label + '：聽打 ' + asrName(asr1) + '，翻譯 ' + (engine() === 'soniox' ? 'Soniox 串流翻譯' : 'Claude 雲端翻譯'));
       if (asr1 !== asr0 && st.running) {
         var oldR = st.rec, fromCloud = cl.on || sx.on;
         stopAll(); if (oldR) { try { oldR.abort(); } catch (e) {} }
@@ -2218,13 +1426,7 @@
     document.body.classList.toggle('zhonly', lang === 'zh');
     var em = zhPane.querySelector('.empty'); if (em) showEmpty();
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
-    if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
-    if (HAS_TR && fromUser && engine() === 'chrome' && lang === 'mix') { getTranslator('ja'); getTranslator('en'); }
-    if (/^(ja|en)$/.test(lang) && asrMode() === 'browser' && fromUser && changed) toast('Chrome 內建聽打不分說話者，要分人請改用 Soniox 串流辨識');
-    if (sxOnlyLang(lang) && asrMode() !== 'soniox') {   // 混講要靠 Soniox
-      if (fromUser) toast(LANGS[lang].label + '要用 Soniox 串流辨識，聽打一起換過去');
-      setAsr('soniox'); updateStatus(); return;
-    }
+    if (fromUser && engine() === 'claude') { loadSDK().catch(function () {}); if (!claudeKey()) askKey('日文、英文、混講用 Claude 雲端翻譯，請先貼上你自己的 Claude API 金鑰'); }
     if (changed && st.running) restartRec();
     updateStatus(); renderChecks();
   }
@@ -2298,94 +1500,16 @@
 
   function openSetup() {
     $('#setup').hidden = false;
-    Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en'), checkAsrLocal('zh')]).then(renderChecks);
     renderChecks();
   }
   $('#setupBtn').addEventListener('click', openSetup);
   $('#setupClose').addEventListener('click', function () { $('#setup').hidden = true; });
   $('#setup').addEventListener('click', function (e) { if (e.target === this) this.hidden = true; });
-  $('#prepTr').addEventListener('click', function () {
-    ['ja', 'en'].forEach(function (l) { if (st.trState[l] !== 'unavailable' && st.trState[l] !== 'available') getTranslator(l); });
-    renderChecks();
-  });
-  // v104：中文改用 Google 雲端辨識的開關；v105 改成三選一（Chrome 本機／Google 雲端／sherpa-onnx）
-  (function () {
-    var rs = document.querySelectorAll('input[name="zhEng"]'); if (!rs.length) return;
-    var cur = zhEng();
-    for (var i = 0; i < rs.length; i++) {
-      rs[i].checked = rs[i].value === cur;
-      rs[i].addEventListener('change', function (e) {
-        var v = e.target.value; store('zhEng', v); store('zhCloud', '');
-        asrLog('中文辨識改用 ' + ZH_ENG_NAME[v]);
-        if (v === 'sherpa' && sh.state !== 'ready') { toast('開始下載 sherpa-onnx 中文模型（約 86 MB，只要下載一次）'); shLoad().catch(function () { toast('sherpa-onnx 模型載入失敗：' + sh.err); }); }
-        else toast('中文改用 ' + ZH_ENG_NAME[v]);
-        if (st.running && st.src === 'zh' && asrMode() === 'browser') restartRec();
-        renderChecks();
-      });
-    }
-  })();
-  $('#prepAsr').addEventListener('click', function () {
-    if (!SR || typeof SR.install !== 'function') return;
-    // v92：Chrome 一次點擊只讓一個「要下載」的 install 過（Jason 12/20：排第二以後的都說要點擊）。
-    // 所以每按一次只試一種中文代碼，而且放在最前面；不行就下次按換下一種。zh-TW 已知只會空回 true，排到後面。
-    if (false) {   // v107：中文只用 Soniox，不再下載中文本機辨識
-      // v93：Jason 在 Chrome 裝好了台灣繁中（SODA cmn-Hant-TW），繁中排最前面，不行才用簡中
-      // v102：Chrome 會把 zh-TW、zh-Hant-TW 都換成 cmn-Hant-TW，zh-CN 換成 cmn-Hans-CN（components/soda/constants.cc），所以只要試兩種：繁中、簡中
-      var ZH_TRY = ['cmn-Hant-TW', 'zh-CN'];
-      var k = +load('zhTry', '0') || 0; if (k >= ZH_TRY.length) k = 0;
-      var t = ZH_TRY[k];
-      if (st.localOff) delete st.localOff.zh;
-      st.asrLocal.zh = 'downloading'; st.zhDl = { t: t, at: Date.now() }; renderChecks();
-      toast('中文本機辨識（' + (k ? '簡體' : '台灣繁體') + '）下載中，最多約 30 秒…');
-      asrLog('中文本機：這次試 ' + t + '（第 ' + (k + 1) + ' / ' + ZH_TRY.length + ' 種）');
-      ['cmn-Hant-TW', 'zh-TW'].forEach(function (x) { Promise.resolve(SR.available({ langs: [x], processLocally: true })).then(function (a) { asrLog('（按之前）' + x + '：' + a); }, function () {}); });
-      Promise.resolve(SR.install({ langs: [t], processLocally: true })).then(function (ok) { return ok; }, function (e) { asrLog('中文 ' + t + '：install 失敗 ' + (e && e.message || e)); return false; }).then(function (ok) {
-        var tries = 0;
-        (function check() {
-          Promise.resolve(SR.available({ langs: [t], processLocally: true })).catch(function () { return 'error'; }).then(function (a) {
-            asrLog('中文 ' + t + '：install 回 ' + ok + '，' + (tries * 5) + ' 秒後 Chrome 說 ' + a);
-            if (a === 'available') {
-              store('zhTag', t); store('zhTry', '0'); st.asrLocal.zh = 'available'; asrMemSet('zh', 1);
-              asrLog('中文本機辨識可以用了，用 ' + t); toast('中文本機辨識可以用了（' + t + '），按開始就會用'); renderChecks(); return;
-            }
-            if (++tries <= 6) { renderChecks(); setTimeout(check, 5000); return; }   // 等 30 秒（下載可能要一點時間）
-            store('zhTry', String(k + 1)); st.asrLocal.zh = 'unavailable'; asrMemSet('zh', null);
-            var more = k + 1 < ZH_TRY.length;
-            asrLog('中文 ' + t + ' 30 秒還沒裝好' + (more ? '，下次按「下載本機語音辨識」會試簡體 zh-CN' : ''));
-            // v102：台灣繁中要先在 Chrome 的「即時字幕」加「中文（台灣）」才會下載（Jason 12/20、12/21 兩台電腦都這樣）
-            toast(more ? '台灣繁中還沒裝好。Chrome 要先下載：設定 → 無障礙 → 即時字幕，語言加「中文（繁體，台灣）」，裝好後再按一次「下載本機語音辨識」。不想裝的話，再按一次會改用簡體中文。'
-                       : '簡體中文也沒裝好，這台電腦先用 Google 雲端');
-            if (!more) store('zhTry', '0');
-            renderChecks();
-          });
-        })();
-      });
-    }
-    ['ja', 'en'].forEach(function (l) {
-      if (st.asrLocal[l] === 'downloading') return;
-      if (st.localOff) delete st.localOff[l];
-      st.asrLocal[l] = 'downloading'; renderChecks();
-      asrLog('下載本機語音辨識：' + recTag(l));
-      Promise.resolve(SR.install({ langs: [recTag(l)], processLocally: true })).then(function (ok) {
-        asrLog('下載本機語音辨識 ' + recTag(l) + '：install 回 ' + ok);
-        // v90：install 回 true 不一定真的能用，再問一次 Chrome
-        return Promise.resolve(SR.available({ langs: [recTag(l)], processLocally: true })).then(function (a) {
-          asrLog('本機辨識 ' + recTag(l) + ' 現在：' + a);
-          var good = ok && a === 'available';
-          st.asrLocal[l] = good ? 'available' : (a === 'unavailable' ? 'unavailable' : 'downloadable');
-          asrMemSet(l, good ? 1 : null);
-          if (!good) toast(LANGS[l].label + '本機辨識還不能用（Chrome 說：' + a + '），先用 Google 雲端');
-        });
-      }).catch(function (e) { asrLog('下載本機語音辨識 ' + recTag(l) + ' 失敗：' + (e && e.message || e)); st.asrLocal[l] = 'unavailable'; }).then(renderChecks);
-    });
-  });
 
   /* ---------- 翻譯引擎切換 ---------- */
   function renderEngine() {
     var e = engine();
-    $('#engineBtn').textContent = '翻譯：' + (e === 'soniox' ? 'Soniox 串流翻譯' : e === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建');
-    Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = (!HAS_TR && r.value === 'chrome') || (r.value === 'claude' && !claudeOkLang()); });
-    $('#engChromeNote').textContent = HAS_TR ? '免費。在這台電腦上用 Chrome 翻譯，講到一半就會先翻。' : '這台裝置沒有，只有電腦版 Chrome 138 以上才有。';
+    Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = !claudeOkLang(); });
     updateStatus(); checkBrowser();
   }
   function askKey(msg) {
@@ -2399,44 +1523,25 @@
     $('#keySaved').textContent = k ? '這台裝置已存一把金鑰：' + maskKey(k) : '這台裝置還沒存金鑰';
     $('#keyChange').hidden = !k; $('#keyDel').hidden = !k;
   }
+  // v117：翻譯只剩 Claude 雲端翻譯（預設）和 Soniox 串流翻譯（備用），只在設定裡選
   function setEngine(e) {
-    if (e === 'chrome' && !HAS_TR) { toast('這台裝置沒有 Chrome 內建翻譯，只能用 Soniox 串流翻譯'); renderEngine(); return; }
-    if (e === 'claude' && !claudeOkLang()) { toast('Claude 雲端翻譯只有日文、英文可以用'); renderEngine(); return; }
+    if (!claudeOkLang()) { toast('中文會議只聽打，不用翻譯'); renderEngine(); return; }
     var wasSx = engine() === 'soniox';
-    if (e === 'claude') {
-      lstore('engine', 'claude');
-      if (wasSx) {
-        sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'claude'; finalsQ.push(t); } });
-        sx.tq = []; sx.tnf = '';
-        if (sx.on) sxSwitchLang();   // 重新連線，不再請 Soniox 翻
-      }
-      loadSDK().catch(function () {});
-      if (!claudeKey()) askKey('要用 Claude 雲端翻譯，請先貼上你自己的 Claude API 金鑰');
-      renderEngine(); renderChecks(); pump(); return;
-    }
     if (e === 'soniox') {
       lstore('engine', 'soniox');
-      if (asrMode() !== 'soniox') { toast('Soniox 串流翻譯要配 Soniox 串流辨識，聽打一起換過去'); setAsr('soniox'); }
-      else if (sx.on && !wasSx) sxSwitchLang();   // 重新連線，這次請 Soniox 一起翻
+      if (sx.on && !wasSx) sxSwitchLang();   // 重新連線，這次請 Soniox 一起翻
       renderEngine(); renderChecks(); return;
     }
-    e = 'chrome'; lstore('engine', e);
+    lstore('engine', 'claude');
     if (wasSx) {
-      // 還沒翻好的句子交給新的翻譯方式；重新連線，不再請 Soniox 翻（省錢）
-      sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'chrome'; finalsQ.push(t); } });
+      sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'claude'; finalsQ.push(t); } });
       sx.tq = []; sx.tnf = '';
-      if (sx.on) sxSwitchLang();
+      if (sx.on) sxSwitchLang();   // 重新連線，不再請 Soniox 翻
     }
-    getTranslator(st.src);
-    renderEngine(); renderChecks();
+    loadSDK().catch(function () {});
+    if (!claudeKey()) askKey('要用 Claude 雲端翻譯，請先貼上你自己的 Claude API 金鑰');
+    renderEngine(); renderChecks(); pump();
   }
-  // Chrome 內建 → Claude 雲端翻譯（日文、英文，v112 加回）→ Soniox 串流翻譯
-  $('#engineBtn').addEventListener('click', function () {
-    var order = (HAS_TR ? ['chrome'] : []).concat(claudeOkLang() ? ['claude'] : [], ['soniox']);
-    var n = order[(order.indexOf(engine()) + 1) % order.length];
-    setEngine(n);
-    if (engine() === n) toast('改用 ' + (n === 'soniox' ? 'Soniox 串流翻譯' : n === 'claude' ? 'Claude 雲端翻譯' : 'Chrome 內建翻譯'));
-  });
   Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) {
     r.addEventListener('change', function () { if (r.checked) setEngine(r.value); });
   });
@@ -2466,40 +1571,8 @@
 
   /* ---------- 語音辨識方式、OpenAI 金鑰 ---------- */
   function asrName(m) { return m === 'soniox' ? 'Soniox 串流辨識' : m === 'openai' ? 'OpenAI 雲端辨識' : (IS_IOS ? 'iPhone 內建語音辨識' : 'Chrome 內建語音辨識'); }
-  function asrBtnLabel(m) { return '聽打：' + (m === 'soniox' ? 'Soniox 串流辨識' : m === 'openai' ? 'OpenAI 雲端辨識' : (IS_IOS ? '內建' : 'Chrome 內建')); }
-  // 切換聽打方式；正在聽的話，直接換過去繼續聽
-  function setAsr(m) {
-    if (m === asrMode()) { renderAsr(); return; }
-    if (m === 'browser' && sxOnlyLang(st.src)) { toast(LANGS[st.src].label + '只用 Soniox 串流辨識，語言改回日文'); setSrc('ja'); }
-    var was = st.running, old = st.rec, fromCloud = cl.on || sx.on;
-    if (was) stopAll();
-    if (old) { try { old.abort(); } catch (e) {} }
-    lstore('asr', m); renderAsr(); renderEngine(); renderChecks();
-    if (m === 'openai' && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
-    if (m === 'soniox' && !sxKey()) { askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰'); return; }
-    if (m === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome 或 iPhone'); return; }
-    toast('改用 ' + asrName(m));
-    if (!was) return;
-    // 等上一個收音真的放掉麥克風再開（電腦的 Chrome 本機辨識也會卡住）；錄音要用的聲音元件趁這次點按先開好
-    st.switchedAt = Date.now();
-    if (m === 'openai' || m === 'soniox') {
-      var AC = window.AudioContext || window.webkitAudioContext;
-      try { cl.preCtx = new AC(); if (cl.preCtx.state === 'suspended') cl.preCtx.resume(); } catch (e) { cl.preCtx = null; }
-    }
-    // 舊的 Chrome 辨識真的結束（最多等 2 秒）再多等 0.3 秒，才開新的收音
-    var t0 = Date.now();
-    (function wait() {
-      var done = !old || old._ended || Date.now() - t0 > 2000;
-      st.swT = setTimeout(function () { st.swT = null; if (done) startAll(); else wait(); }, done ? (fromCloud ? 800 : 300) : 100);
-    })();
-  }
   function renderAsr() {
-    var m = asrMode();
-    $('#asrBtn').textContent = asrBtnLabel(m);
-    if (zhPane.querySelector('.empty')) showEmpty();   // 中文空白說明要不要寫「不分說話者」
-    Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) { r.checked = r.value === m; });
-    $('#openaiBox').hidden = m !== 'openai';
-    $('#sonioxBox').hidden = m !== 'soniox';
+    if (zhPane.querySelector('.empty')) showEmpty();
     var sk = sxKey();
     $('#skeySaved').textContent = sk ? '這台裝置已存一把金鑰：' + maskKey(sk) : '這台裝置還沒存金鑰';
     $('#skeyChange').hidden = !sk; $('#skeyDel').hidden = !sk;
@@ -2513,11 +1586,6 @@
     $('#okeyMsg').textContent = msg || '請貼上你自己的 OpenAI API 金鑰';
     var k = $('#okey'); setTimeout(function () { if (k.scrollIntoView) k.scrollIntoView({ block: 'center' }); k.focus(); }, 50);
   }
-  Array.prototype.forEach.call(document.querySelectorAll('input[name=asr]'), function (r) {
-    r.addEventListener('change', function () { if (r.checked) setAsr(r.value); });
-  });
-  // 電腦：Chrome 內建 → OpenAI 雲端辨識 → Soniox 串流辨識 → Chrome 內建
-  $('#asrBtn').addEventListener('click', function () { setAsr(asrMode() === 'browser' ? 'soniox' : 'browser'); });
   var okeyEl = $('#okey');
   okeyEl.value = oaKey();
   okeyEl.addEventListener('input', function () { store('okey', okeyEl.value.trim()); $('#okeyMsg').textContent = ''; renderAsr(); renderChecks(); });
@@ -2762,14 +1830,6 @@
   }
   if (HAS_PIP) { $('#pipBtn').hidden = false; $('#pipBtn').addEventListener('click', openPip); }
 
-  // v67：補標點小模型的開關（下載前要按「下載模型」才會下載）
-  $('#punctDl').addEventListener('click', function () { pcLoad(); renderChecks(); });
-  window.addEventListener('beforeunload', function (e) { if (pc.state === 'loading' && pc.dl) { e.preventDefault(); e.returnValue = ''; } });
-  $('#pcTipDl').addEventListener('click', function () { pc.state = pc.state === 'error' ? 'off' : pc.state; pcLoad(); renderChecks(); });
-  $('#pcTipOff').addEventListener('click', function () { store('pcTipOff', '1'); renderPcTip(); toast('之後想用，可以在「' + SET + '」按「下載補標點小模型」'); });
-  if (!IS_IOS) { pc.state = 'checking'; pcCheckCached().then(function (hit) { if (pc.state === 'checking') pc.state = 'off'; if (hit) pcLoad(); renderPunct(); renderChecks(); }); }
-  renderPunct();
-
   /* ---------- 啟動 ---------- */
   if (IS_IOS) {   // iPhone：短一點的字，排成一行
     $('#setupBtn').textContent = '設定'; $('#copyBtn').textContent = '複製'; $('#dlBtn').textContent = '下載'; $('#showSrcTxt').textContent = '原文'; $('#sumBtn').textContent = '摘要';
@@ -2782,11 +1842,6 @@
   renderAsr();
   setSrc(st.src);
   restore();
-  Promise.all([refreshTr('ja'), refreshTr('en'), checkAsrLocal('ja'), checkAsrLocal('en'), checkAsrLocal('zh')]).then(function () {
-    renderChecks(); updateStatus();
-    if (engine() === 'chrome' && (st.trState.ja === 'downloadable' || st.trState.en === 'downloadable')) {
-      banner('第一次使用要先下載翻譯模型（幾 GB，只要下載一次）。請按下方「設定與檢查」→「下載翻譯模型」，或直接按「🎤 開始」也會開始下載。');
-    }
-  });
+  renderChecks(); updateStatus();
   window.APP_READY = true;
 })();

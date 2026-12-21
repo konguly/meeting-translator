@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>開會即時翻譯</title>
-<meta name="description" content="開會時把日文、英文即時翻成中文，中文會議即時聽打。可用 Chrome 內建功能（免費）或 Soniox 串流辨識。">
+<meta name="description" content="開會時把日文、英文即時翻成中文，中文會議即時聽打。聽打用 Soniox 串流辨識，翻譯用 Claude。">
 <meta name="theme-color" content="#2f6f5e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=116">
+<link rel="stylesheet" href="app.css?v=117">
 </head>
 <body>
 <header id="top">
@@ -28,8 +28,6 @@
 </header>
 
 <div id="banner" class="banner" hidden></div>
-<div id="pcTip" class="banner pcTip" hidden><span>建議下載「補標點小模型」（約 268 MB，只要下載一次），Chrome 內建聽打的斷句會更準。</span> <button type="button" id="pcTipDl" class="primary">下載</button> <button type="button" id="pcTipOff">不用了</button></div>
-
 <main id="log" class="split">
   <section id="srcPane" class="pane srcPane" aria-label="原文"><div class="pad"></div></section>
   <div class="divider" id="divider"><span>↑ 原文　⇕ 拖曳調整　中文 ↓</span></div>
@@ -41,8 +39,6 @@
   <button type="button" id="fsDown" title="字小一點">A−</button>
   <button type="button" id="fsUp" title="字大一點">A＋</button>
   <label class="chk"><input type="checkbox" id="showSrc" checked> <span id="showSrcTxt">顯示原文</span></label>
-  <button type="button" id="asrBtn" title="切換聽打（語音辨識）方式">聽打：Chrome 內建</button>
-  <button type="button" id="engineBtn" title="切換翻譯方式">翻譯：Chrome 內建</button>
   <button type="button" id="pipBtn" hidden title="把字幕放進小視窗，可以浮在 Zoom 上面">子母畫面</button>
   <button type="button" id="setupBtn">設定與檢查</button>
   <span class="sp"></span>
@@ -58,17 +54,7 @@
     <details class="no-ios" id="asrLogBox" open><summary>聽打紀錄（出問題時截圖給 Claude 看）</summary><pre id="asrLog" class="note"></pre></details>
     <h3 id="checkTitle">這台電腦能不能用</h3>
     <ul id="checks" class="checks"></ul>
-    <p class="btns no-ios">
-      <button type="button" id="prepTr" class="primary">下載翻譯模型（日、英）</button>
-      <button type="button" id="prepAsr">下載本機語音辨識</button>
-      <button type="button" id="punctDl" hidden>下載補標點小模型（約 268 MB）</button>
-    </p>
-    <p class="note no-ios" id="punctMsg" hidden></p>
-    <p class="note no-ios">翻譯模型第一次要下載，幾 GB，建議開會前先在家裡或辦公室網路下載好。下載完翻譯就在這台電腦上做，不會傳出去。<br>
-    語音辨識若顯示「Google 雲端」，代表聲音會送到 Google 轉成文字；可以按「下載本機語音辨識」試試看能不能改在電腦上做。<br>
-    補標點小模型：Chrome 內建聽打沒有標點，下載後會在這台電腦上補句號、問號、逗號，一行有好幾句時會分開，日文、英文、中文都適用。免費，聲音和文字都不會送出去。只要下載一次（約 268 MB），之後打開網頁會自動啟用。</p>
     <h3 id="asrTitle">語音辨識方式</h3>
-    <label class="eng no-ios"><input type="radio" name="asr" value="browser"> <b id="asrBrowserName">Chrome 內建</b> <span id="asrBrowserNote" class="note">免費。在這台電腦上用 Chrome 的語音辨識，講話時馬上出字。</span></label>
     <div id="openaiBox" class="claudeBox gone" hidden>
       <p class="note"><b>每個人用自己的 OpenAI API 金鑰。</b>和 Claude 金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
       <label class="fld">你的 OpenAI API 金鑰
@@ -80,8 +66,8 @@
       <p class="note">還沒有金鑰：打開 OpenAI 的 <a href="https://platform.openai.com/" target="_blank" rel="noopener">API Platform</a> 網站，註冊並儲值後，建立一把 API 金鑰，複製後貼到上面，再按「測試金鑰」。</p>
       <p class="note">用的是 OpenAI 的 gpt-transcribe 模型，官方價格每分鐘聲音 0.0045 美元（一小時約 0.27 美元，約台幣 9 塊），只算送出去的聲音，安靜沒講話的時間不送。翻譯的 Claude 費用另外算。實際以 OpenAI 的帳單為準。</p>
     </div>
-    <label class="eng"><input type="radio" name="asr" value="soniox"> <b>Soniox 串流辨識</b> <span class="note">聲音一直送到 Soniox，邊講邊出字，有標點；一句話什麼時候講完由 Soniox 判斷，再翻成中文。也會分出不同的說話者，給會後摘要用。要付費。</span></label>
-    <div id="sonioxBox" class="claudeBox" hidden>
+    <p class="eng"><b>Soniox 串流辨識</b> <span class="note">聲音一直送到 Soniox，邊講邊出字，有標點；一句話什麼時候講完由 Soniox 判斷，再翻成中文。也會分出不同的說話者，給會後摘要用。要付費。</span></p>
+    <div id="sonioxBox" class="claudeBox">
       <p class="note"><b>每個人用自己的 Soniox API 金鑰。</b>和其他金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
       <label class="fld">你的 Soniox API 金鑰
         <span class="keyrow"><input type="password" id="skey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 Soniox 的金鑰"><button type="button" id="skeyShow">顯示</button></span>
@@ -92,10 +78,9 @@
       <p class="note">還沒有金鑰：打開 <a href="https://console.soniox.com/" target="_blank" rel="noopener">Soniox Console</a>，註冊並儲值後，在專案的「API Keys」建立一把金鑰（權限只要勾「Speech-to-text, real-time」就好，萬一外流損失比較小），複製後貼到上面，再按「測試金鑰」。建議在 Console 設一個每月用量上限。</p>
       <p class="note">用的是 Soniox 的 stt-rt-v6 模型，一小時約 0.12 美元（約台幣 4 塊）。按開始到按停止之間一直連著線，沒人講話的時間也算錢。詞彙表裡的原文會告訴 Soniox，讓人名、公司名比較容易聽對。翻譯的費用另外算。實際以 Soniox 的帳單為準。</p>
     </div>
-    <h3 id="engTitle">翻譯方式</h3>
-    <label class="eng no-ios"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
-    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">只有日文、英文可以選，聽打用 Chrome 內建或 Soniox 都可以。一句講完、定稿後才送給 Claude 翻，每次只送這一句，所以中文會比 Chrome 內建晚一點出來。用下面「會後摘要」那一欄的 Claude 金鑰和模型。照實際用量收費，上方會顯示這次花了多少；粗估一小時連續講話，Haiku 約 0.06 美元（約台幣 2 塊），Sonnet 約 1.2 美元。</span></label>
-    <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b> <span class="note">只能配「Soniox 串流辨識」，選了聽打會一起換過去。譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
+    <h3 id="engTitle">翻譯方式（日文、英文、混講）</h3>
+    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b>（建議） <span class="note">日文、英文、混講用。Soniox 每定稿一句，就只把這一句送給 Claude 翻；混講裡的中文句不翻。用下面「會後摘要」那一欄的 Claude 金鑰和模型。照實際用量收費，上方會顯示這次花了多少；粗估一小時連續講話，Haiku 約 0.06 美元（約台幣 2 塊），Sonnet 約 1.2 美元。</span></label>
+    <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b>（備用） <span class="note">譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
     <h3>會後摘要</h3>
     <div id="claudeBox" class="claudeBox">
       <p class="note"><b><span class="sumName">「會後摘要」</span>用 Claude 把這場會議的原文和譯文整理成會議紀要，要填 Claude API 金鑰。</b>選了「Claude 雲端翻譯」時，翻譯也用這把金鑰和下面的模型。</p>
@@ -142,6 +127,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=116"></script>
+<script src="app.js?v=117"></script>
 </body>
 </html>
