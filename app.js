@@ -1211,12 +1211,13 @@
   function startRec() {
     var lang = st.src;
     var r = new SR();
-    var local0 = st.asrLocal[lang] === 'available';
+    // v104：中文可以選 Google 雲端辨識（Jason 要跟本機比準度），勾了就不用本機
+    var local0 = st.asrLocal[lang] === 'available' && !(lang === 'zh' && load('zhCloud', '') === '1');
     r.lang = local0 ? recTag(lang) : LANGS[lang].rec; st.icut = '';
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
-    var local = st.asrLocal[lang] === 'available';
+    var local = local0;
     if (local && 'processLocally' in r) r.processLocally = true;
     r._local = local;
     r._id = (st.recN = (st.recN || 0) + 1); r._n = 0;
@@ -1918,6 +1919,7 @@
   function asrLabel(lang) {
     var a = st.asrLocal[lang];
     if (!SR) return ['bad', '不支援'];
+    if (lang === 'zh' && load('zhCloud', '') === '1') return ['mid', 'Google 雲端（你選的，聲音會送到 Google）'];
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
     if (a === 'downloading') { if (lang === 'zh' && st.zhDl) return ['mid', '本機辨識下載中（' + (st.zhDl.t === 'zh-CN' ? '簡體' : '台灣繁體') + '，已等 ' + Math.round((Date.now() - st.zhDl.at) / 1000) + ' 秒；Chrome 不給進度，最多約 30 秒）']; return ['mid', 'Google 雲端（本機辨識準備中）']; }
@@ -2102,6 +2104,18 @@
     ['ja', 'en'].forEach(function (l) { if (st.trState[l] !== 'unavailable' && st.trState[l] !== 'available') getTranslator(l); });
     renderChecks();
   });
+  // v104：中文改用 Google 雲端辨識的開關
+  (function () {
+    var cb = $('#zhCloud'); if (!cb) return;
+    cb.checked = load('zhCloud', '') === '1';
+    cb.addEventListener('change', function () {
+      store('zhCloud', cb.checked ? '1' : '');
+      asrLog('中文辨識改用 ' + (cb.checked ? 'Google 雲端' : '本機（能用時）'));
+      toast(cb.checked ? '中文改用 Google 雲端辨識' : '中文改回本機辨識（能用時）');
+      if (st.running && st.src === 'zh' && asrMode() === 'browser') restartRec();
+      renderChecks();
+    });
+  })();
   $('#prepAsr').addEventListener('click', function () {
     if (!SR || typeof SR.install !== 'function') return;
     // v92：Chrome 一次點擊只讓一個「要下載」的 install 過（Jason 12/20：排第二以後的都說要點擊）。
