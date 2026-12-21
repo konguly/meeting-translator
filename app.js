@@ -141,7 +141,7 @@
     // v56：Soniox 串流翻譯只能配 Soniox 串流辨識（翻譯跟辨識走同一條連線）
     // v57：iPhone 只用 Soniox 串流辨識＋Soniox 串流翻譯（Jason 12/19）
     if (IS_IOS) return 'soniox';
-    if (load('engine', 'chrome') === 'soniox' && asrMode() === 'soniox') return 'soniox';
+    if (lload('engine', 'chrome') === 'soniox' && asrMode() === 'soniox') return 'soniox';
     // v64：Claude 雲端翻譯拿掉了（Jason 12/20），以前選它的改用 Chrome 內建；沒有 Chrome 內建翻譯的裝置只能用 Soniox
     if (!HAS_TR) return 'soniox';
     return 'chrome';
@@ -1469,7 +1469,10 @@
   var CR = 16000;                      // 送出去的取樣率
   var HALLU = /^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしくお願いします|お願いします)?|お疲れ様でした|thank you( so much)? for watching|thanks for watching|subtitles by.*|字幕.*|\.+|…+)[。.!！\s]*$/i;
   // v57：OpenAI 雲端辨識從畫面拿掉（Jason 12/19），以前存的 openai 當 Chrome 內建；iPhone 一律 Soniox
-  function asrMode() { if (IS_IOS || !HAS_TR) return 'soniox'; return load('asr', 'browser') === 'soniox' ? 'soniox' : 'browser'; }
+  // v109：Jason 12/21「日文 英文 中文 混講 各自記錄自己的 聽打 和 翻譯 設定值」：存成 mt.asr.ja、mt.engine.en…，還沒存過就用舊的共用值
+  function lload(k, d) { var l = (typeof st !== 'undefined' && st && st.src) || 'ja'; return load(k + '.' + l, load(k, d)); }
+  function lstore(k, v) { store(k + '.' + ((st && st.src) || 'ja'), v); }
+  function asrMode() { if (IS_IOS || !HAS_TR) return 'soniox'; return lload('asr', 'browser') === 'soniox' ? 'soniox' : 'browser'; }
   function oaKey() { return (load('okey', '') || '').trim(); }
   var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
              noise: 0.003, q: [], inflight: 0, sentSec: 0, langField: 'languages', lang: 'ja',
@@ -2152,8 +2155,22 @@
   /* ---------- 按鈕 ---------- */
   function setSrc(lang, fromUser) {
     if (!LANGS[lang]) return;
-    var changed = lang !== st.src;
+    var changed = lang !== st.src, asr0 = asrMode(), eng0 = engine();
     st.src = lang; store('src', lang);
+    // v109：每種語言有自己的聽打、翻譯設定；換語言時聽打方式不同，就停掉再用新的方式開始
+    if (changed) {
+      if (sxOnlyLang(lang) && asrMode() !== 'soniox') { lstore('asr', 'soniox'); if (fromUser) toast(LANGS[lang].label + '要用 Soniox 串流辨識，聽打一起換過去'); }   // 中文、混講只用 Soniox
+      renderAsr(); renderEngine();
+      var asr1 = asrMode();
+      if (asr1 !== asr0 || engine() !== eng0) asrLog('換到' + LANGS[lang].label + '：聽打 ' + asrName(asr1) + '，翻譯 ' + (engine() === 'soniox' ? 'Soniox 串流翻譯' : 'Chrome 內建翻譯'));
+      if (asr1 !== asr0 && st.running) {
+        var oldR = st.rec, fromCloud = cl.on || sx.on;
+        stopAll(); if (oldR) { try { oldR.abort(); } catch (e) {} }
+        if (asr1 === 'soniox' && !sxKey()) askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰');
+        else { st.switchedAt = Date.now(); st.swT = setTimeout(function () { st.swT = null; startAll(); }, fromCloud ? 800 : 500); }
+        changed = false;   // 已經重新開始，不用再 restartRec
+      }
+    }
     // v108：Jason 12/21「改回只留下方」：中文只用 Soniox 後，中文畫面改回只留下方繁體逐字稿（v86 曾暫時改成上下兩欄）
     document.body.classList.toggle('zhonly', lang === 'zh');
     var em = zhPane.querySelector('.empty'); if (em) showEmpty();
@@ -2339,12 +2356,12 @@
     if (e === 'chrome' && !HAS_TR) { toast('這台裝置沒有 Chrome 內建翻譯，只能用 Soniox 串流翻譯'); renderEngine(); return; }
     var wasSx = engine() === 'soniox';
     if (e === 'soniox') {
-      store('engine', 'soniox');
+      lstore('engine', 'soniox');
       if (asrMode() !== 'soniox') { toast('Soniox 串流翻譯要配 Soniox 串流辨識，聽打一起換過去'); setAsr('soniox'); }
       else if (sx.on && !wasSx) sxSwitchLang();   // 重新連線，這次請 Soniox 一起翻
       renderEngine(); renderChecks(); return;
     }
-    e = 'chrome'; store('engine', e);
+    e = 'chrome'; lstore('engine', e);
     if (wasSx) {
       // 還沒翻好的句子交給新的翻譯方式；重新連線，不再請 Soniox 翻（省錢）
       sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; finalsQ.push(t); } });
@@ -2398,7 +2415,7 @@
     var was = st.running, old = st.rec, fromCloud = cl.on || sx.on;
     if (was) stopAll();
     if (old) { try { old.abort(); } catch (e) {} }
-    store('asr', m); renderAsr(); renderEngine(); renderChecks();
+    lstore('asr', m); renderAsr(); renderEngine(); renderChecks();
     if (m === 'openai' && !oaKey()) { askOKey('要用 OpenAI 雲端辨識，請先貼上你自己的 OpenAI API 金鑰'); return; }
     if (m === 'soniox' && !sxKey()) { askSKey('要用 Soniox 串流辨識，請先貼上你自己的 Soniox API 金鑰'); return; }
     if (m === 'browser' && !SR) { toast('這個瀏覽器沒有內建語音辨識，請用電腦版 Chrome 或 iPhone'); return; }
