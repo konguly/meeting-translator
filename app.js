@@ -195,9 +195,9 @@
       '規則：\n' +
       '1. 一律用繁體中文和台灣的慣用詞語，例如：軟體（不是软件）、資訊（不是信息）、影片（不是视频）、品質（不是质量）、專案（不是项目）、程式（不是程序）、網路、伺服器、資料庫、使用者、介面、品牌、行銷、預算、客戶。語氣自然，像台灣人在開會時說話。\n' +
       '2. 語音辨識可能有錯字、沒有標點，請依上下文推測原意，加上中文標點。\n' +
-      '3. 只輸出 <原文> 這一句的譯文本身，第一個字就是譯文。不要解釋、不要註解、不要英文說明、不要列出其他譯法、不要寫出你的思考過程，也不要重複原文。不要寫「接著上一句」「後面的譯文是：」「譯文：」這類前言或說明，也不要提到上一句。\n' +
-      '4. 不要翻「前面的內容」那一段，那只是參考。\n' +
-      '5. 語音是一段一段切開送來的：<原文> 可能是上一句的後半，也可能還沒講完。接著上一句時，譯文要能直接接在上一句的譯文後面，不要重複上一句已經翻過的字；沒講完的就翻到原文講到的地方，不要替還沒講的部分編內容。';
+      '3. 口語、擬態詞照意思翻，不要照字面。例如「まるまる」是「整整」（まるまる船の上＝整整都待在船上），「なんと」是「竟然、足足」。\n' +
+      '4. 語音是一段一段切開送來的：<原文> 可能是上一句的後半，也可能還沒講完。沒講完的就翻到原文講到的地方，不要替還沒講的部分編內容。\n' +
+      '5. 輸出格式：只輸出 <譯文>譯文</譯文>，標籤外面什麼都不要寫。不要解釋、不要說你怎麼理解原意、不要寫思考過程、不要列出其他譯法、不要重複原文，也不要寫「譯文：」「整段要翻成…」這類前言。';   // v114：Jason 12/21 實測，長句時 Claude 把「我先看懂原意：…」寫進譯文
     if (gloss.length) {
       p += '\n6. 下面這些詞一定照這樣翻：\n' + gloss.map(function (g) { return g.from + ' = ' + g.to; }).join('\n');
     }
@@ -256,6 +256,21 @@
   var META = /(\bwait\b|\bhmm+\b|\bactually\b|\bmust be\b|\blet me\b|\bi should\b|\bi need to\b|\bfinal answer\b|\btranslation\s*[:：]|\bnote\s*[:：])[^。！？.!?:：\n]*[。！？.!?:：\n]?\s*/gi;
   // v48：模型偶爾在譯文前面加說明（「接著上一句的「…」，後面的譯文是：」），冒號以前整段拿掉
   var PREFACE = /^[^。！？!?\n]{0,120}?(譯文|翻譯如下|翻譯為|翻譯是|上一句|前一句|上句|前句)[^。！？!?\n]{0,120}?[:：]\s*/;
+  // v114：Claude 的譯文放在 <譯文>…</譯文> 裡，只取標籤裡的字（串流中還沒看到標籤就先不顯示）。
+  // 沒有標籤時（舊模型或沒照做）：前面有「我先看懂原意」「整段要翻成」這類說明的段落拿掉，只留最後一段
+  var TR_META = /(翻成|翻譯成|看懂|原意|我先|我會|整段|這段|這句|意思是|理解為|譯文是|thinking|let me)/i;
+  function takeTr(t, final) {
+    t = String(t || '');
+    var a = t.indexOf('<譯文>');
+    if (a >= 0) {
+      var rest = t.slice(a + 4), b = rest.indexOf('</譯文>');
+      return (b >= 0 ? rest.slice(0, b) : rest.replace(/<\/?[譯文]*$/, '')).trim();
+    }
+    if (!final) return /^\s*</.test(t) || !t.trim() ? '' : (t.length > 6 && !TR_META.test(t.slice(0, 40)) ? t : '');
+    var paras = t.replace(/<\/?譯文>/g, '').split(/\n\s*\n|\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+    while (paras.length > 1 && TR_META.test(paras[0])) paras.shift();
+    return paras.join('\n');
+  }
   function fixZh(t) {
     t = String(t || '');
     var pm = t.match(PREFACE);
@@ -312,14 +327,14 @@
       var acc = '';
       stream.on('text', function (d) {
         acc += d;
-        var z = applyGloss(fixZh(acc));
-        if (onText && !notZh(z, text)) onText(z);
+        var z = applyGloss(fixZh(takeTr(acc, false)));
+        if (z && onText && !notZh(z, text)) onText(z);
       });
       return stream.finalMessage().then(function (m) {
         addClaudeUsage(m, model);
         if (g0 !== sum.gen) return;   // 翻到一半按了「清除」
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
-        var z = applyGloss(fixZh(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('')));
+        var z = applyGloss(fixZh(takeTr(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join(''), true)));
         if (!notZh(z, text)) return z;
         if (!strict) return claudeTranslate(seg, text, onText, true);
         var bad = new Error('not-zh'); bad.notZh = true; throw bad;
