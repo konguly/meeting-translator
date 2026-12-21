@@ -10,7 +10,7 @@
     mix: { label: '多語混講', short: '混', rec: '' }
   };
   function soloLang(l) { return l === 'zh' || l === 'mix'; }   // 不用 Chrome 內建翻譯的語言選項
-  function sxOnlyLang(l) { return l === 'mix'; }   // 只能用 Soniox 聽打的語言選項（v65：中文也能用 Chrome 內建聽打，Jason 12/20）
+  function sxOnlyLang(l) { return l === 'mix' || l === 'zh'; }   // 只能用 Soniox 聽打的語言選項（v107：Jason 12/21「中文的部分 和 混講一樣 只保留 Soniox 串流就好」；v65–v106 中文曾可用 Chrome 內建、Google 雲端、sherpa-onnx）
   var LS = 'mt.';
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   var HAS_TR = typeof self.Translator !== 'undefined';
@@ -2083,7 +2083,7 @@
     }
     html += '<li class="grp">聽打</li>';
     html += li(SR ? 'ok' : 'bad', (IS_IOS ? 'iPhone' : 'Chrome') + ' 內建語音辨識：' + (SR ? '支援' : '不支援，請改用電腦版 Chrome') + (SR && asrMode() === 'browser' ? NOW : ''));
-    if (SR) ['ja', 'en', 'zh'].forEach(function (l) {
+    if (SR) ['ja', 'en'].forEach(function (l) {   // v107：中文只用 Soniox
       var a = asrLabel(l); a = [a[0], a[1] + '；不分說話者'];   // v68：Chrome 內建三種語言都不分說話者
       html += sub(a[0], LANGS[l].label + '：' + a[1].replace(/^(Chrome|iPhone) 內建(語音辨識)?，?/, ''));
     });
@@ -2160,7 +2160,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
     if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
     if (HAS_TR && fromUser && engine() === 'chrome' && lang === 'mix') { getTranslator('ja'); getTranslator('en'); }
-    if (/^(ja|en|zh)$/.test(lang) && asrMode() === 'browser' && fromUser && changed) toast('Chrome 內建聽打不分說話者，要分人請改用 Soniox 串流辨識');
+    if (/^(ja|en)$/.test(lang) && asrMode() === 'browser' && fromUser && changed) toast('Chrome 內建聽打不分說話者，要分人請改用 Soniox 串流辨識');
     if (sxOnlyLang(lang) && asrMode() !== 'soniox') {   // 混講要靠 Soniox
       if (fromUser) toast(LANGS[lang].label + '要用 Soniox 串流辨識，聽打一起換過去');
       setAsr('soniox'); updateStatus(); return;
@@ -2264,7 +2264,7 @@
     if (!SR || typeof SR.install !== 'function') return;
     // v92：Chrome 一次點擊只讓一個「要下載」的 install 過（Jason 12/20：排第二以後的都說要點擊）。
     // 所以每按一次只試一種中文代碼，而且放在最前面；不行就下次按換下一種。zh-TW 已知只會空回 true，排到後面。
-    if (st.asrLocal.zh !== 'downloading') {
+    if (false) {   // v107：中文只用 Soniox，不再下載中文本機辨識
       // v93：Jason 在 Chrome 裝好了台灣繁中（SODA cmn-Hant-TW），繁中排最前面，不行才用簡中
       // v102：Chrome 會把 zh-TW、zh-Hant-TW 都換成 cmn-Hant-TW，zh-CN 換成 cmn-Hans-CN（components/soda/constants.cc），所以只要試兩種：繁中、簡中
       var ZH_TRY = ['cmn-Hant-TW', 'zh-CN'];
@@ -2394,7 +2394,7 @@
   // 切換聽打方式；正在聽的話，直接換過去繼續聽
   function setAsr(m) {
     if (m === asrMode()) { renderAsr(); return; }
-    if (m === 'browser' && sxOnlyLang(st.src)) { toast('Chrome 內建辨識沒有' + LANGS[st.src].label + '，語言改回日文'); setSrc('ja'); }
+    if (m === 'browser' && sxOnlyLang(st.src)) { toast(LANGS[st.src].label + '只用 Soniox 串流辨識，語言改回日文'); setSrc('ja'); }
     var was = st.running, old = st.rec, fromCloud = cl.on || sx.on;
     if (was) stopAll();
     if (old) { try { old.abort(); } catch (e) {} }

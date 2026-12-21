@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=106">
+<link rel="stylesheet" href="app.css?v=107">
 </head>
 <body>
 <header id="top">
@@ -69,12 +69,6 @@
     補標點小模型：Chrome 內建聽打沒有標點，下載後會在這台電腦上補句號、問號、逗號，一行有好幾句時會分開，日文、英文、中文都適用。免費，聲音和文字都不會送出去。只要下載一次（約 268 MB），之後打開網頁會自動啟用。</p>
     <h3 id="asrTitle">語音辨識方式</h3>
     <label class="eng no-ios"><input type="radio" name="asr" value="browser"> <b id="asrBrowserName">Chrome 內建</b> <span id="asrBrowserNote" class="note">免費。在這台電腦上用 Chrome 的語音辨識，講話時馬上出字。</span></label>
-    <div class="no-ios" id="zhEngBox" style="margin:4px 0 8px 24px">中文用：
-      <label style="display:block"><input type="radio" name="zhEng" value="chrome"> Chrome 本機 <span class="note">免費，聲音不外傳。</span></label>
-      <label style="display:block"><input type="radio" name="zhEng" value="cloud"> Google 雲端 <span class="note">聲音會送到 Google 轉成文字，要連網。</span></label>
-      <label style="display:block"><input type="radio" name="zhEng" value="sherpa"> sherpa-onnx（試用） <span class="note">免費的開源模型，在這台電腦的瀏覽器裡跑，聲音不外傳。第一次要下載約 86 MB，之後存在電腦裡。</span> <span id="shState" class="note"></span></label>
-      <span class="note">日文、英文不受影響。</span>
-    </div>
     <div id="openaiBox" class="claudeBox gone" hidden>
       <p class="note"><b>每個人用自己的 OpenAI API 金鑰。</b>和 Claude 金鑰一樣，只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub。</p>
       <label class="fld">你的 OpenAI API 金鑰
@@ -147,6 +141,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=106"></script>
+<script src="app.js?v=107"></script>
 </body>
 </html>
