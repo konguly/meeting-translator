@@ -306,7 +306,7 @@
     var g0 = sum.gen;   // v112：以前這裡比對的 gen 沒有定義，Claude 翻譯每次都會出錯
     return getClient().then(function (c) {
       // v113：Jason 12/21「現在有標點符號模型…所以不用每句附上前幾句當參考，也不用講到一半先翻一次了」：每句只送這一句
-      var user = '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出中文譯文：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
+      var user = '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出 <譯文>中文譯文</譯文>：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
         (strict ? '\n\n注意：上一次你輸出了日文或照抄原文，這是錯的。這次輸出必須全部是繁體中文，不可以出現任何日文假名，也不可以照抄原文。' : '');
       var model = claudeModel();
       var params = {
