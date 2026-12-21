@@ -2154,8 +2154,8 @@
     if (!LANGS[lang]) return;
     var changed = lang !== st.src;
     st.src = lang; store('src', lang);
-    // v86：Jason 12/20「先把中文改回聽打和翻譯」：中文暫時跟日文、英文一樣上下兩欄（上原文、下中文）。之後找到問題再改回只留下方
-    document.body.classList.toggle('zhonly', false);
+    // v108：Jason 12/21「改回只留下方」：中文只用 Soniox 後，中文畫面改回只留下方繁體逐字稿（v86 曾暫時改成上下兩欄）
+    document.body.classList.toggle('zhonly', lang === 'zh');
     var em = zhPane.querySelector('.empty'); if (em) showEmpty();
     Array.prototype.forEach.call(document.querySelectorAll('.lang'), function (b) { b.classList.toggle('on', b.getAttribute('data-lang') === lang); });
     if (HAS_TR && fromUser && engine() === 'chrome' && !soloLang(lang) && st.trState[lang] !== 'unavailable') getTranslator(lang);
