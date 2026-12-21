@@ -1137,6 +1137,16 @@
   /* ---------- 語音辨識 ---------- */
   function checkAsrLocal(lang) {
     if (!SR || typeof SR.available !== 'function') { st.asrLocal[lang] = 'none'; return Promise.resolve(); }
+    // v103：現在用簡中（zh-CN）時，每次檢查也看台灣繁中能不能用了，能用就自動換回繁中（Jason：簡中不是第一優先）
+    if (lang === 'zh' && recTag('zh') !== 'cmn-Hant-TW' && typeof SR.available === 'function') {
+      Promise.resolve(SR.available({ langs: ['cmn-Hant-TW'], processLocally: true })).then(function (a) {
+        if (a !== 'available' || recTag('zh') === 'cmn-Hant-TW') return;
+        store('zhTag', 'cmn-Hant-TW'); store('zhTry', '0'); asrLog('台灣繁中可以用了，中文本機改用 cmn-Hant-TW');
+        if (st.asrLocal.zh === 'available') toast('台灣繁中本機辨識可以用了，下一段開始改用繁中');
+        if (st.running && st.src === 'zh' && st.rec && st.rec._local) restartRec();
+        renderChecks();
+      }, function () {});
+    }
     if (st.localOff && st.localOff[lang]) return Promise.resolve();
     return Promise.resolve(SR.available({ langs: [recTag(lang)], processLocally: true })).then(function (a) {
       // v70：Chrome 有時對已經下載過的語言也回報「可下載」。這台裝置記得下載過的，就直接再裝一次
