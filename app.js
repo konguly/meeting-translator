@@ -290,24 +290,8 @@
   function claudeTranslate(seg, text, onText, strict) {
     var g0 = sum.gen;   // v112：以前這裡比對的 gen 沒有定義，Claude 翻譯每次都會出錯
     return getClient().then(function (c) {
-      var i = st.segs.indexOf(seg), ctx = [];
-      var prev = null;
-      for (var j = i - 1; !strict && j >= 0 && ctx.length < 4; j--) {
-        var p = st.segs[j];
-        if (!p.final || !p.src || p.noAsr || p.lang !== seg.lang) continue;
-        if (!prev) prev = p;
-        // 前一句的譯文還沒回來時，也先附原文（代名詞、半句才接得上）
-        if (p.zh && !p.err && !notZh(p.zh, p.src)) ctx.unshift(p.src + '\n→ ' + p.zh);
-        else if (!p.done) ctx.unshift(p.src);
-      }
-      var cont = prev && unfinished(prev)
-        ? '注意：上一句「' + prev.src + '」還沒講完，<原文> 是接著講的後半句。只翻 <原文>，讓譯文能直接接在上一句的譯文後面，不要重複上一句已經翻過的字。\n\n' : '';
-      // v45：這句前半段已經有暫時翻譯時，請它照用原來的翻法、接著翻後面，畫面上的字才不會整段換掉
-      var keep = '';
-      if (!strict && seg.zh && seg.zhFor && !seg.err && seg.zhFor !== text && sharedStart(seg.zhFor, text) >= seg.zhFor.length * 0.8)
-        keep = '<原文> 的前半段「' + seg.zhFor + '」先前已經翻成「' + seg.zh + '」。請盡量照用這段譯文的用字和語序，只在意思錯了時才改，接著翻後面新增的部分，輸出整句譯文。\n\n';
-      var user = (ctx.length ? '前面的內容（只供參考，不要翻）：\n' + ctx.join('\n') + '\n\n' : '') + cont + keep +
-        '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出中文譯文：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
+      // v113：Jason 12/21「現在有標點符號模型…所以不用每句附上前幾句當參考，也不用講到一半先翻一次了」：每句只送這一句
+      var user = '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出中文譯文：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
         (strict ? '\n\n注意：上一次你輸出了日文或照抄原文，這是錯的。這次輸出必須全部是繁體中文，不可以出現任何日文假名，也不可以照抄原文。' : '');
       var model = claudeModel();
       var params = {
@@ -393,7 +377,7 @@
   function maxInflight() { return engine() === 'claude' ? 3 : 1; }
   function nextJob() {
     while (finalsQ.length) { var s = finalsQ.shift(); if (s.eng !== 'soniox') return { seg: s, text: s.src, final: true }; }   // v110：要給 Soniox 翻的句子由 Soniox 送回譯文
-    if (engine() === 'soniox') return null;
+    if (engine() === 'soniox' || engine() === 'claude') return null;   // v113：Claude 只翻定稿句，不先翻講到一半的
     var c = st.cur;
     if (!c || !c.dirty || !c.src || c.src === c.zhFor || c.busy) return null;
     // 暫時翻譯：Haiku 最快每 2 秒一次，Sonnet 比較貴，最快每 5 秒一次；Chrome 內建每 1.5 秒（v47）

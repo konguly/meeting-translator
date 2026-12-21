@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=112">
+<link rel="stylesheet" href="app.css?v=113">
 </head>
 <body>
 <header id="top">
@@ -94,7 +94,7 @@
     </div>
     <h3 id="engTitle">翻譯方式</h3>
     <label class="eng no-ios"><input type="radio" name="engine" value="chrome"> <b>Chrome 內建</b> <span id="engChromeNote" class="note"></span></label>
-    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">只有日文、英文可以選，聽打用 Chrome 內建或 Soniox 都可以。每一句和前面幾句一起送給 Claude 翻，講到一半也會先翻（Haiku 最快每 2 秒、Sonnet 每 5 秒一次）。用下面「會後摘要」那一欄的 Claude 金鑰和模型。照實際用量收費，上方會顯示這次花了多少；粗估一小時連續講話，Haiku 約 0.2～0.3 美元，Sonnet 約 3 美元。</span></label>
+    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b> <span class="note">只有日文、英文可以選，聽打用 Chrome 內建或 Soniox 都可以。一句講完、定稿後才送給 Claude 翻，每次只送這一句，所以中文會比 Chrome 內建晚一點出來。用下面「會後摘要」那一欄的 Claude 金鑰和模型。照實際用量收費，上方會顯示這次花了多少；粗估一小時連續講話，Haiku 約 0.06 美元（約台幣 2 塊），Sonnet 約 1.2 美元。</span></label>
     <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b> <span class="note">只能配「Soniox 串流辨識」，選了聽打會一起換過去。譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
     <h3>會後摘要</h3>
     <div id="claudeBox" class="claudeBox">
@@ -142,6 +142,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=112"></script>
+<script src="app.js?v=113"></script>
 </body>
 </html>
