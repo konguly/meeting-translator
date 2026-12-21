@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=117">
+<link rel="stylesheet" href="app.css?v=118">
 </head>
 <body>
 <header id="top">
@@ -78,12 +78,11 @@
       <p class="note">還沒有金鑰：打開 <a href="https://console.soniox.com/" target="_blank" rel="noopener">Soniox Console</a>，註冊並儲值後，在專案的「API Keys」建立一把金鑰（權限只要勾「Speech-to-text, real-time」就好，萬一外流損失比較小），複製後貼到上面，再按「測試金鑰」。建議在 Console 設一個每月用量上限。</p>
       <p class="note">用的是 Soniox 的 stt-rt-v6 模型，一小時約 0.12 美元（約台幣 4 塊）。按開始到按停止之間一直連著線，沒人講話的時間也算錢。詞彙表裡的原文會告訴 Soniox，讓人名、公司名比較容易聽對。翻譯的費用另外算。實際以 Soniox 的帳單為準。</p>
     </div>
-    <h3 id="engTitle">翻譯方式（日文、英文、混講）</h3>
-    <label class="eng"><input type="radio" name="engine" value="claude"> <b>Claude 雲端翻譯</b>（建議） <span class="note">日文、英文、混講用。Soniox 每定稿一句，就只把這一句送給 Claude 翻；混講裡的中文句不翻。用下面「會後摘要」那一欄的 Claude 金鑰和模型。照實際用量收費，上方會顯示這次花了多少；粗估一小時連續講話，Haiku 約 0.06 美元（約台幣 2 塊），Sonnet 約 1.2 美元。</span></label>
-    <label class="eng"><input type="radio" name="engine" value="soniox"> <b>Soniox 串流翻譯</b>（備用） <span class="note">譯文和原文從同一條連線一起送回來，講到一半就開始出中文，不用另外的金鑰；辨識加翻譯一小時約 0.18 美元。Soniox 的中文會再轉成台灣繁體。譯文是照順序分給每一句，偶爾會對不齊。</span></label>
+    <h3 id="engTitle">翻譯方式</h3>
+    <p class="eng"><b>Claude 雲端翻譯</b> <span class="note">日文、英文、混講用；中文只聽打不翻譯。Soniox 每定稿一句，就只把這一句送給 Claude 翻；混講裡的中文句不翻。用下面「會後摘要」那一欄的 Claude 金鑰和模型。照實際用量收費，上方會顯示這次花了多少；粗估一小時連續講話，Haiku 約 0.06 美元（約台幣 2 塊），Sonnet 約 1.2 美元。</span></p>
     <h3>會後摘要</h3>
     <div id="claudeBox" class="claudeBox">
-      <p class="note"><b><span class="sumName">「會後摘要」</span>用 Claude 把這場會議的原文和譯文整理成會議紀要，要填 Claude API 金鑰。</b>選了「Claude 雲端翻譯」時，翻譯也用這把金鑰和下面的模型。</p>
+      <p class="note"><b><span class="sumName">「會後摘要」</span>用 Claude 把這場會議的原文和譯文整理成會議紀要，要填 Claude API 金鑰。</b>日文、英文、混講的翻譯也用這把金鑰和下面的模型。</p>
       <p class="note"><b>每個人用自己的 API 金鑰。</b>金鑰只存在你這台裝置的瀏覽器，不會寫進網頁或 GitHub，別人打開同一個網址看不到你的金鑰，費用也各自記在自己的帳戶。</p>
       <label class="fld">你的 Claude API 金鑰
         <span class="keyrow"><input type="password" id="ckey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 sk-ant- 開頭的金鑰"><button type="button" id="keyShow">顯示</button></span>
@@ -127,6 +126,6 @@ setTimeout(function(){
   b.textContent = '這個瀏覽器無法執行本頁。請更新系統，或改用電腦版 Chrome 打開。';
 }, 8000);
 </script>
-<script src="app.js?v=117"></script>
+<script src="app.js?v=118"></script>
 </body>
 </html>

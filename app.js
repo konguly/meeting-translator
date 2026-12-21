@@ -1,4 +1,4 @@
-/* 開會即時翻譯：聽打一律用 Soniox 串流辨識；日文、英文、混講用 Claude 雲端翻譯（Soniox 串流翻譯留著當備用），中文只聽打。
+/* 開會即時翻譯：聽打一律用 Soniox 串流辨識；日文、英文、混講用 Claude 雲端翻譯（v118 拿掉 Soniox 串流翻譯），中文只聽打。
    v117 拿掉 Chrome 內建語音辨識、Chrome 內建翻譯、補標點小模型、sherpa-onnx。畫面選不到、但留著的舊程式：OpenAI 雲端辨識（startCloud…）。
    斷句的舊規則（看句尾、停頓、英文開頭字）大多是給 Chrome 聽打用的，現在只在 Soniox 沒給句尾時當備援。改程式時小心別誤改。 */
 (function () {
@@ -78,17 +78,10 @@
   /* ---------- 翻譯 ---------- */
   /* ---------- 翻譯引擎：Claude（預設）/ Soniox（備用） ---------- */
   function engine() {
-    // v117：Jason 12/21「英文 日文 和 混講 都改成這樣的組合」：Soniox 串流辨識＋Claude 雲端翻譯；
-    // Soniox 串流翻譯先留著當備用（設定裡選）。中文只聽打不翻譯
-    if (!claudeOkLang()) return 'soniox';
-    return lload('engine', 'claude') === 'soniox' ? 'soniox' : 'claude';
+    // v117：Jason 12/21「英文 日文 和 混講 都改成這樣的組合」：Soniox 串流辨識＋Claude 雲端翻譯
+    // v118：Jason 12/21「也拿掉」：Soniox 串流翻譯（備用）也拿掉。中文只聽打不翻譯
+    return claudeOkLang() ? 'claude' : 'none';
   }
-  // v117：以前存的 chrome／soniox 一次改成 claude（日文、英文、混講各自的設定和共用值）
-  (function () {
-    if (load('engFix117', '')) return;
-    ['', '.ja', '.en', '.mix'].forEach(function (x) { store('engine' + x, 'claude'); store('asr' + x, 'soniox'); });
-    store('engFix117', '1');
-  })();
   function claudeOkLang() { var l = (typeof st !== 'undefined' && st && st.src) || 'ja'; return l === 'ja' || l === 'en' || l === 'mix'; }
   function claudeModel() { var m = load('cmodel', 'claude-haiku-5-5'); return MODELS[m] ? m : 'claude-haiku-5-5'; }
   function claudeKey() { return (load('ckey', '') || '').trim(); }
@@ -320,8 +313,8 @@
   var finalsQ = [], inflight = 0;
   function maxInflight() { return engine() === 'claude' ? 3 : 1; }
   function nextJob() {
-    while (finalsQ.length) { var s = finalsQ.shift(); if (s.eng !== 'soniox') return { seg: s, text: s.src, final: true }; }   // v110：要給 Soniox 翻的句子由 Soniox 送回譯文
-    if (engine() === 'soniox' || engine() === 'claude') return null;   // v113：Claude 只翻定稿句，不先翻講到一半的
+    while (finalsQ.length) { var s = finalsQ.shift(); return { seg: s, text: s.src, final: true }; }
+    return null;   // v113：Claude 只翻定稿句，不先翻講到一半的
     var c = st.cur;
     if (!c || !c.dirty || !c.src || c.src === c.zhFor || c.busy) return null;
     // 暫時翻譯：Haiku 最快每 2 秒一次，Sonnet 比較貴，最快每 5 秒一次；Chrome 內建每 1.5 秒（v47）
@@ -525,10 +518,11 @@
     en: /\b(the|a|an|of|to|and|or|but|which|with|for|at|from|by|as|than|into|about|is|are|was|were|be|been|have|has|had|will|would|can|could|should|my|your|our|their|his|her|its|very|more|most|because|if|when|not|just|really|some|any|every|each|both|these|those|what|how|whether|unless|once|whenever|until|who|they|we|make|run|keep|think|thank|also)[.,]$/i,
     ja: /(は|を|に|の|へ|と|も|で|や|について|として|における|による|という)[。．]$/
   };
-  function endsSentence(lang, t) {
+  // v118：trust＝Soniox 的標點（Soniox 不會在停頓處亂補句號，「evaluate those.」就是句尾；以前的 PUNCT_DANGLE 是給 OpenAI 分段用的）
+  function endsSentence(lang, t, trust) {
     t = (t || '').trim();
     var pd = PUNCT_DANGLE[lang === 'en' ? 'en' : 'ja'];
-    if (pd.test(t)) return false;
+    if (!trust && pd.test(t)) return false;
     if (lang !== 'en') return JA_END.test(t);
     return EN_END.test(t) && !EN_ABBR.test(t.replace(/["'”’)\]]+$/, ''));
   }
@@ -567,14 +561,14 @@
     return null;
   }
   // 一段字裡面在哪裡有句尾標點（最後一個，不算段尾）；沒有就回 -1。只看標點，不看です／ます
-  function lastInnerEnd(lang, base, text) {
+  function lastInnerEnd(lang, base, text, trust) {
     var re = lang === 'en' ? /[.?!]["'”’)\]]?(?=\s)/g : /[。．？！?!]/g, m, cut = -1;
     while ((m = re.exec(text))) {
       var end = m.index + m[0].length;
       if (end >= text.length) break;
       var head = joinTx(lang, base, text.slice(0, end));
       if (lang === 'en' && EN_ABBR.test(head.trim())) continue;
-      if (PUNCT_DANGLE[lang === 'en' ? 'en' : 'ja'].test(head.trim())) continue;
+      if (!trust && PUNCT_DANGLE[lang === 'en' ? 'en' : 'ja'].test(head.trim())) continue;
       cut = end;
     }
     return cut;
@@ -704,7 +698,7 @@
     c.base = joinTx(c.lang, c.base, text); c.live = '';
     if (!cl.on) touch();
     updCur();
-    var endNow = !meta.forced && endsSentence(c.lang, c.base), longNow = !endNow && tooLong(c.lang, c.base);
+    var endNow = !meta.forced && endsSentence(c.lang, c.base, meta.sx), longNow = !endNow && tooLong(c.lang, c.base);
     if (endNow) finalizeCur();
     else if (longNow) { c.long = true; finalizeCur(); }
   }
@@ -732,9 +726,8 @@
     if (c.spc) { var bs = ''; for (var k in c.spc) if (!bs || c.spc[k] > c.spc[bs]) bs = k; c.sp = bs; }
     if (c.lang === 'zh') { c.zh = toTW(c.cloud ? c.src : punctSrc(c), true); c.zhFor = c.src; c.done = true; c.err = ''; renderSeg(c); save(); pump(); return; }   // 中文不用翻
     renderSeg(c);
-    c.eng = sxTr() ? 'soniox' : engine() === 'claude' ? 'claude' : 'chrome';   // v110：記住這句定稿時用哪種翻譯，換語言、換翻譯方式後才不會錯
+    c.eng = 'claude';
     finalsQ.push(c);
-    if (c.eng === 'soniox') sx.tq.push(c);
     pump();
   }
   setInterval(function () {
@@ -792,8 +785,6 @@
   var HALLU = /^(ご視聴ありがとうございました|ご視聴ありがとうございます|チャンネル登録(よろしくお願いします|お願いします)?|お疲れ様でした|thank you( so much)? for watching|thanks for watching|subtitles by.*|字幕.*|\.+|…+)[。.!！\s]*$/i;
   // v57：OpenAI 雲端辨識從畫面拿掉（Jason 12/19），以前存的 openai 當 Chrome 內建；iPhone 一律 Soniox
   // v109：Jason 12/21「日文 英文 中文 混講 各自記錄自己的 聽打 和 翻譯 設定值」：存成 mt.asr.ja、mt.engine.en…，還沒存過就用舊的共用值
-  function lload(k, d) { var l = (typeof st !== 'undefined' && st && st.src) || 'ja'; return load(k + '.' + l, load(k, d)); }
-  function lstore(k, v) { store(k + '.' + ((st && st.src) || 'ja'), v); }
   function asrMode() { return 'soniox'; }   // v117：一律 Soniox 串流辨識
   function oaKey() { return (load('okey', '') || '').trim(); }
   var cl = { on: false, stream: null, ctx: null, node: null, srcNode: null, buf: [], bufLen: 0, speechMs: 0, silenceMs: 0,
@@ -1089,11 +1080,6 @@
     if (sx.auth === 'msg') cfg.api_key = key;   // 舊的做法：金鑰放在第一個訊息（2027/1/15 以後 Soniox 不收）
     var terms = gloss.map(function (g) { return g.from; }).filter(function (t, i, a) { return t && a.indexOf(t) === i; }).slice(0, 100);
     if (terms.length) cfg.context = { terms: terms };
-    if (sxTr()) {
-      cfg.translation = { type: 'one_way', target_language: 'zh' };
-      var tt = gloss.filter(function (g) { return g.from && g.to; }).slice(0, 100).map(function (g) { return { source: g.from, target: g.to }; });
-      if (tt.length) { cfg.context = cfg.context || {}; cfg.context.translation_terms = tt; }
-    }
     return cfg;
   }
   function sxConnect() {
@@ -1189,64 +1175,18 @@
   }
   function sxTokens(tokens) {
     if (!tokens.length) return;
-    var nf = '', end = false, trFin = '', tnf = '';
+    var nf = '', end = false;
     for (var i = 0; i < tokens.length; i++) {
       var t = tokens[i], x = t.text || '';
       if (x === '<end>') { if (t.is_final) end = true; continue; }
       if (x === '<fin>') continue;
-      if (t.translation_status === 'translation') {   // Soniox 串流翻譯的譯文
-        if (t.source_language && normLang(t.source_language) === 'zh') { if (t.is_final) sx.trChars = (sx.trChars || 0) + x.length; continue; }   // 混講：中文不用翻（萬一送回來也不放）
-        if (t.is_final) { trFin += x; sx.trChars = (sx.trChars || 0) + x.length; } else tnf += x;
-        continue;
-      }
+      if (t.translation_status === 'translation') continue;   // v118：不再請 Soniox 翻譯
       if (t.is_final) { sx.fin += x; sx.chars += x.length; spPush(x.length, t.speaker); lnPush(x.length, t.language); } else nf += x;
     }
     sx.nf = nf; sx.tries = 0;
     if (nf || sx.fin || end) touch();
     sxFlush(end, false);
-    if (sxTr()) { sx.tnf = tnf; if (trFin || tnf) sx.lastTrAt = Date.now(); if (trFin) sxAddTr(trFin); sxShowTr(); }
   }
-  /* Soniox 串流翻譯：譯文跟原文不是一句對一句送回來，照順序分給還沒翻好的句子。
-     已定稿的句子遇到中文句號就換下一句；沒有句號時，譯文停 1.5 秒沒再來就算這句翻完。 */
-  function sxTr() { return engine() === 'soniox' && st.src !== 'zh'; }
-  var ZH_END = /[。？！?!]+[」』）)]?/;
-  function sxTarget() {
-    while (sx.tq.length && (sx.tq[0].done || !sx.tq[0].src)) sx.tq.shift();
-    var lf = lastFinal();
-    return sx.tq[0] || (st.cur && st.cur.src && st.cur.lang !== 'zh' ? st.cur : null) || (lf && lf.lang !== 'zh' ? lf : null);
-  }
-  function sxAddTr(text) {
-    var guard = 0;
-    while (text && guard++ < 50) {
-      var t = sxTarget(); if (!t) return;
-      var m = t.final ? ZH_END.exec(text) : null;
-      if (m) { t.zhAcc = (t.zhAcc || '') + text.slice(0, m.index + m[0].length); text = text.slice(m.index + m[0].length); sxCloseTr(t); }
-      else { t.zhAcc = (t.zhAcc || '') + text; text = ''; if (t.done) sxCloseTr(t); }
-    }
-  }
-  function sxZh(t) { return applyGloss(toTW((t || '').trim())); }
-  function sxCloseTr(t) {
-    t.zh = sxZh(t.zhAcc); t.zhFor = t.src; t.done = true; t.err = t.zh ? '' : '（Soniox 沒有單獨翻這句）'; t.zhAt = Date.now();
-    var i = sx.tq.indexOf(t); if (i >= 0) sx.tq.splice(i, 1);
-    renderSeg(t); save();
-  }
-  function sxShowTr() {
-    var t = sxTarget(); if (!t || t.done) return;
-    var z = sxZh((t.zhAcc || '') + sx.tnf);
-    if (z && z !== t.zh) { t.zh = z; renderSeg(t); }
-  }
-  // 停止或換模式時：還沒翻好的句子，有譯文就收下，沒有就標示
-  function sxTrFlushAll() {
-    sx.tq.slice().forEach(function (t) { if (!t.done) { if (sx.tnf && t === sx.tq[0]) t.zhAcc = (t.zhAcc || '') + sx.tnf; sxCloseTr(t); } });
-    sx.tq = []; sx.tnf = '';
-  }
-  setInterval(function () {
-    if (!sx.tq.length) return;
-    var t = sxTarget(); if (!t || !t.final) return;
-    var idle = Date.now() - (sx.lastTrAt || 0);
-    if (t.zhAcc && !sx.tnf && idle > 1500) sxCloseTr(t);
-    else if (!t.zhAcc && sx.tq.length >= 2 && Date.now() - (t.finAt || 0) > 6000) sxCloseTr(t);   // 這句一直沒有譯文，後面的句子已經在等
-  }, 300);
   // end：Soniox 說這句講完了，全部定稿。沒講完時，裡面已經確定、有句尾標點的部分先送出去翻
   function sxFlush(end, withNf) {
     var lang = lnPeek();
@@ -1256,11 +1196,37 @@
       if (all) addPiece(all, ln0, { cloud: true, sx: true, sp: sp0 });
       if (st.cur && (st.cur.base || '').trim()) { st.cur.live = ''; finalizeCur(); }
     } else {
-      var cut = lastInnerEnd(lang, (st.cur && st.cur.base) || '', sx.fin);
-      if (cut > 0) { var head = sx.fin.slice(0, cut).trim(), sp1 = spTake(cut), ln1 = lnTake(cut); sx.fin = sx.fin.slice(cut); if (head) addPiece(head, ln1, { cloud: true, sx: true, sp: sp1 }); }
+      var base0 = (st.cur && st.cur.base) || '', cut = lastInnerEnd(lang, base0, sx.fin, true), isLong = false;
+      if (cut <= 0) { cut = sxLongCut(lang, base0, sx.fin); isLong = cut > 0; }
+      if (cut > 0) {
+        var head = sx.fin.slice(0, cut).trim(), sp1 = spTake(cut), ln1 = lnTake(cut); sx.fin = sx.fin.slice(cut);
+        if (head) addPiece(head, ln1, { cloud: true, sx: true, sp: sp1 });
+        if (isLong && st.cur && (st.cur.base || '').trim()) { st.cur.live = ''; st.cur.long = true; finalizeCur(); }   // v118：太長在逗號切的這段也定稿送翻
+      }
       else if (tooLong(lang, sx.fin.trim())) { var whole = sx.fin.trim(), sp2 = spTake(sx.fin.length), ln2 = lnTake(sx.fin.length); sx.fin = ''; addPiece(whole, ln2, { cloud: true, sx: true, sp: sp2 }); }   // 一直講沒有句號：太長就先切
     }
     setInterim((sx.fin + sx.nf).trim());
+  }
+  // v118：Jason 12/21 截圖：講者一直講、很少句號時，一大段都不定稿，中文一直是「…」。
+  // Soniox 已確定的字太長時，在最後一個逗號切（前面至少 8 個字、日文 20 字）；一直沒逗號就整段送。英文 25 個字、日文中文 60 字
+  function sxLongCut(lang, base, text) {
+    var all = joinTx(lang, base, text);
+    if (lang === 'en') {
+      var n = words(all); if (n < 25) return -1;
+      var re = /[,;:]["'”’)\]]?(?=\s)/g, m, cut = -1;
+      while ((m = re.exec(text))) {
+        var e = m.index + m[0].length, hd = joinTx(lang, base, text.slice(0, e));
+        if (e < text.length && words(hd) >= 8 && !/\b(the|a|an|of|to|and|or|but|uh|um|like|so)[,;:]$/i.test(hd.trim())) cut = e;   // 「looking at the, um,」不在這裡切
+      }
+      if (cut > 0) return cut;
+      return n >= 40 ? text.length : -1;
+    }
+    var L = function (t) { return t.replace(/[、。，,？！\s]/g, '').length; };
+    if (L(all) < 60) return -1;
+    var re2 = /[、，,]/g, m2, cut2 = -1;
+    while ((m2 = re2.exec(text))) { var e2 = m2.index + m2[0].length; if (e2 < text.length && L(joinTx(lang, base, text.slice(0, e2))) >= 20) cut2 = e2; }
+    if (cut2 > 0) return cut2;
+    return L(all) >= 90 ? text.length : -1;
   }
   function sxAudio(x, rate) {
     if (!sx.on) return;
@@ -1303,7 +1269,6 @@
     sx.closing = false;
     sxFlush(true, true);
     sxCloseWs();
-    if (sx.tq.length) sxTrFlushAll();
     updateStatus();
   }
   // 換語言：把聽到的字定稿，用新語言重新連（麥克風不關）
@@ -1355,12 +1320,10 @@
 
   /* ---------- 狀態顯示 ---------- */
   function renderChecks() {
-    var NOW = '（現在用這個）';
     var cm = MODELS[claudeModel()].replace(/（.*/, '');
     var html = '<li class="grp">聽打</li>' + li(sxKey() ? 'ok' : 'mid', 'Soniox 串流辨識：' + (sxKey() ? '已填金鑰' : '還沒填金鑰'));
     html += '<li class="grp">翻譯（日文、英文、混講）</li>';
-    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + cm : '還沒填 Claude 金鑰') + (engine() === 'claude' ? NOW : ''));
-    html += li(sxKey() ? 'ok' : 'mid', 'Soniox 串流翻譯（備用）：' + (sxKey() ? '可以用' : '還沒填 Soniox 金鑰') + (engine() === 'soniox' ? NOW : ''));
+    html += li(claudeKey() ? 'ok' : 'mid', 'Claude 雲端翻譯：' + (claudeKey() ? '已填金鑰，用 ' + cm : '還沒填 Claude 金鑰') + '');
     html += '<li class="grp">會後摘要</li>' + li(claudeKey() ? 'ok' : 'mid', 'Claude：' + (claudeKey() ? '已填金鑰，用 ' + cm : '還沒填金鑰'));
     $('#checks').innerHTML = html;
   }
@@ -1384,10 +1347,9 @@
     else if (asrMode() === 'openai') parts.push('對方說' + L + '，按開始（OpenAI 雲端辨識' + (oaKey() ? '' : '，還沒填金鑰') + (cl.sentSec ? '；' + cloudCost() : '') + '）');
     if (!st.running && st.stopMsg) parts.unshift('已停止：' + st.stopMsg);   // v84：自己停掉的原因一直留著，不會被蓋掉
     if (st.src === 'zh') parts.push('中文會議：只聽打，不用翻譯');
-    else if (engine() === 'soniox') parts.push('翻譯：Soniox 串流翻譯' + (sx.trChars ? '（約 ' + money(sxTrUsd()) + '）' : ''));
     else if (engine() === 'claude') parts.push('翻譯：Claude 雲端翻譯（' + MODELS[claudeModel()].replace(/（.*/, '') + (claudeKey() ? (cu.calls ? '，' + claudeCost() : '') : '，還沒填金鑰') + '）');
     var oaUsd = cl.sentSec / 60 * OA_PRICE + sxUsd();
-    if ((cu.calls || sx.trChars) && (cl.sentSec || sx.sec)) parts.push('合計約 ' + money(oaUsd + cu.usd));
+    if (cu.calls && (cl.sentSec || sx.sec)) parts.push('合計約 ' + money(oaUsd + cu.usd));
     setStatus(parts.join(' ｜ '));
   }
   function checkBrowser() {
@@ -1405,15 +1367,13 @@
     // v110：換語言前，先用舊語言的設定把講到一半的句子定稿（品質檢查第 1 項：以前先換語言才定稿，翻譯方式用錯，譯文往後錯一句）
     if (changed && st.running) {
       if (sx.on) sxFlush(true, true); else if (!cl.on) { flushInterim(); finalizeCur(); }
-      // 等 Soniox 譯文的句子，連線換掉後就等不到了：有 Claude 金鑰就交給 Claude 翻（v117：Chrome 內建翻譯拿掉了）
-      if (sx.tq.length && claudeKey()) { sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'claude'; finalsQ.push(t); } }); sx.tq = []; sx.tnf = ''; pump(); }
     }
     st.src = lang; store('src', lang);
     // v109：每種語言有自己的聽打、翻譯設定；換語言時聽打方式不同，就停掉再用新的方式開始
     if (changed) {
       renderAsr(); renderEngine();
       var asr1 = asrMode();
-      if (asr1 !== asr0 || engine() !== eng0) asrLog('換到' + LANGS[lang].label + '：聽打 ' + asrName(asr1) + '，翻譯 ' + (engine() === 'soniox' ? 'Soniox 串流翻譯' : 'Claude 雲端翻譯'));
+      if (asr1 !== asr0 || engine() !== eng0) asrLog('換到' + LANGS[lang].label + '：聽打 ' + asrName(asr1) + '，翻譯 ' + (engine() === 'claude' ? 'Claude 雲端翻譯' : '不翻譯'));
       if (asr1 !== asr0 && st.running) {
         var oldR = st.rec, fromCloud = cl.on || sx.on;
         stopAll(); if (oldR) { try { oldR.abort(); } catch (e) {} }
@@ -1492,7 +1452,7 @@
     }
     clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
     st.segs = []; st.cur = null; finalsQ = []; lastPiece = { text: '', at: 0 };
-    sx.tq = []; sx.tnf = ''; st.icut = '';   // v110：Soniox 還在等譯文的舊句子也清掉，新句子才不會拿到舊句子的譯文（品質檢查第 3 項）
+    st.icut = '';
     store('log', []); store('spk', '{}');
     sum.gen++; sum.busy = false; sum.text = ''; sum.usd = 0; sum.at = 0; $('#sumText').textContent = ''; $('#sumBox').hidden = true;   // v64：會後摘要也一起清掉（Jason 12/20）
     showEmpty(); toast('已清除');
@@ -1507,11 +1467,7 @@
   $('#setup').addEventListener('click', function (e) { if (e.target === this) this.hidden = true; });
 
   /* ---------- 翻譯引擎切換 ---------- */
-  function renderEngine() {
-    var e = engine();
-    Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) { r.checked = r.value === e; r.disabled = !claudeOkLang(); });
-    updateStatus(); checkBrowser();
-  }
+  function renderEngine() { updateStatus(); checkBrowser(); }
   function askKey(msg) {
     openSetup();
     $('#keyMsg').textContent = msg || '請貼上你自己的 Claude API 金鑰';
@@ -1523,28 +1479,6 @@
     $('#keySaved').textContent = k ? '這台裝置已存一把金鑰：' + maskKey(k) : '這台裝置還沒存金鑰';
     $('#keyChange').hidden = !k; $('#keyDel').hidden = !k;
   }
-  // v117：翻譯只剩 Claude 雲端翻譯（預設）和 Soniox 串流翻譯（備用），只在設定裡選
-  function setEngine(e) {
-    if (!claudeOkLang()) { toast('中文會議只聽打，不用翻譯'); renderEngine(); return; }
-    var wasSx = engine() === 'soniox';
-    if (e === 'soniox') {
-      lstore('engine', 'soniox');
-      if (sx.on && !wasSx) sxSwitchLang();   // 重新連線，這次請 Soniox 一起翻
-      renderEngine(); renderChecks(); return;
-    }
-    lstore('engine', 'claude');
-    if (wasSx) {
-      sx.tq.forEach(function (t) { if (!t.done) { t.zhAcc = ''; t.eng = 'claude'; finalsQ.push(t); } });
-      sx.tq = []; sx.tnf = '';
-      if (sx.on) sxSwitchLang();   // 重新連線，不再請 Soniox 翻
-    }
-    loadSDK().catch(function () {});
-    if (!claudeKey()) askKey('要用 Claude 雲端翻譯，請先貼上你自己的 Claude API 金鑰');
-    renderEngine(); renderChecks(); pump();
-  }
-  Array.prototype.forEach.call(document.querySelectorAll('input[name=engine]'), function (r) {
-    r.addEventListener('change', function () { if (r.checked) setEngine(r.value); });
-  });
   var keyEl = $('#ckey'), modelEl = $('#cmodel');
   keyEl.value = claudeKey();
   modelEl.value = claudeModel();
