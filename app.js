@@ -1103,7 +1103,7 @@
     if (!st.running || !r || cl.on || sx.on || r._ended) return;
     // v88：Google 雲端辨識不主動重開。Jason 12/20 聽打紀錄：雲端常要好幾秒才回字，重開反而把正在辨識的話丟掉；
     // 雲端真的停了 Chrome 會自己結束（onend），那時再接上。只有本機辨識會一聲不響卡住，才需要這個看門狗。
-    if (!r._local) return;
+    if (!r._local || r._sherpa) return;
     // v84：重開後的新辨識一直沒出字也要重開（Jason 12/20 文字檔：第二句後就完全停了，沒有接回來）
     // v84：v83 的 2 秒太急，Chrome 雲端常要 1～3 秒才回字，重開反而把正在講的話丟掉（Jason：字用跳的）
     // v94：本機模型剛啟動要一段時間才回字（Jason 12/20：cmn-Hant-TW 前三輪都在 8 秒被重開，28 秒的話全丟），出字前等 20 秒
@@ -1143,7 +1143,7 @@
         if (a !== 'available' || recTag('zh') === 'cmn-Hant-TW') return;
         store('zhTag', 'cmn-Hant-TW'); store('zhTry', '0'); asrLog('台灣繁中可以用了，中文本機改用 cmn-Hant-TW');
         if (st.asrLocal.zh === 'available') toast('台灣繁中本機辨識可以用了，下一段開始改用繁中');
-        if (st.running && st.src === 'zh' && st.rec && st.rec._local) restartRec();
+        if (st.running && st.src === 'zh' && st.rec && st.rec._local && !st.rec._sherpa) restartRec();
         renderChecks();
       }, function () {});
     }
@@ -1210,9 +1210,10 @@
   }
   function startRec() {
     var lang = st.src;
-    var r = new SR();
     // v104：中文可以選 Google 雲端辨識（Jason 要跟本機比準度），勾了就不用本機
-    var local0 = st.asrLocal[lang] === 'available' && !(lang === 'zh' && load('zhCloud', '') === '1');
+    if (lang === 'zh' && zhEng() === 'sherpa') { startSherpa(); return; }   // v105：中文用 sherpa-onnx（瀏覽器裡跑的開源模型）
+    var r = new SR();
+    var local0 = st.asrLocal[lang] === 'available' && !(lang === 'zh' && zhEng() === 'cloud');
     r.lang = local0 ? recTag(lang) : LANGS[lang].rec; st.icut = '';
     r.continuous = true;
     r.interimResults = true;
@@ -1323,6 +1324,144 @@
     updateStatus();
   }
 
+
+  /* ---------- v105：sherpa-onnx 中文辨識（開源串流模型，用 WebAssembly 在瀏覽器裡跑，聲音不外傳） ---------- */
+  // Jason 12/21：Chrome 本機和 Google 雲端的中文同音字常錯，想試 sherpa-onnx + OpenCC。
+  // 程式：vendor/sherpaw（@sherpaw/asr 0.3.0，Apache-2.0，sherpa-onnx 的瀏覽器包裝，asr.wasm 約 14 MB）
+  // 模型：k2-fsa 的 streaming zipformer multi-zh-hans（int8，約 72 MB），從 Hugging Face 下載後存在瀏覽器快取 mt-sherpa-v1
+  // 模型輸出簡體、沒有標點：簡轉台灣繁體只換字（toTW 第二個參數），標點交給補標點小模型
+  var ZH_ENG_NAME = { chrome: 'Chrome 本機', cloud: 'Google 雲端', sherpa: 'sherpa-onnx' };
+  function zhEng() { var v = load('zhEng', ''); if (ZH_ENG_NAME[v]) return v; return load('zhCloud', '') === '1' ? 'cloud' : 'chrome'; }
+  var SH_BASE = 'https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/';
+  var SH_FILES = [['encoder.onnx', 'encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx', 70109350],
+                  ['decoder.onnx', 'decoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx', 1308688],
+                  ['joiner.onnx', 'joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx', 1033416],
+                  ['tokens.txt', 'tokens.txt', 18626]];
+  var sh = { state: '', pct: 0, err: '', p: null, mod: null, rec: null };
+  function shProgress(pct) {
+    if (pct === sh.pct) return; sh.pct = pct;
+    var e = $('#shState'); if (e) e.textContent = sh.state === 'loading' ? '下載中 ' + pct + '%' : '';
+    if (st.running && st.src === 'zh' && st.rec && st.rec._sherpa && !st.rec._go) setStatus('sherpa-onnx 中文模型下載中 ' + pct + '%（只要下載一次）');
+    renderChecks();
+  }
+  function shGet(cache, f, done, total) {
+    var url = SH_BASE + f[1];
+    return (cache ? cache.match(url) : Promise.resolve(null)).then(function (hit) {
+      if (hit) return hit.arrayBuffer().then(function (b) { done.n += f[2]; shProgress(Math.round(done.n * 100 / total)); return new Uint8Array(b); });
+      return fetch(url).then(function (res) {
+        if (!res.ok) throw new Error('下載 ' + f[1] + ' 失敗（' + res.status + '）');
+        var rd = res.body && res.body.getReader ? res.body.getReader() : null;
+        var ready = rd ? (function pump(parts, got) {
+          return rd.read().then(function (x) {
+            if (x.done) return parts;
+            parts.push(x.value); got += x.value.length;
+            shProgress(Math.min(99, Math.round((done.n + got) * 100 / total)));
+            return pump(parts, got);
+          });
+        })([], 0).then(function (parts) { return new Blob(parts); }) : res.blob();
+        return ready.then(function (blob) {
+          done.n += f[2];
+          if (cache) cache.put(url, new Response(blob)).catch(function () {});
+          return blob.arrayBuffer();
+        }).then(function (b) { return new Uint8Array(b); });
+      });
+    });
+  }
+  function shLoad() {
+    if (sh.p) return sh.p;
+    sh.state = 'loading'; sh.err = ''; shProgress(0);
+    var t0 = Date.now(); asrLog('sherpa-onnx：開始載入');
+    var total = SH_FILES.reduce(function (a, f) { return a + f[2]; }, 0), done = { n: 0 };
+    sh.p = (self.caches ? caches.open('mt-sherpa-v1').catch(function () { return null; }) : Promise.resolve(null)).then(function (cache) {
+      var files = [];
+      return SH_FILES.reduce(function (pr, f) {   // 一個一個下載，進度才準
+        return pr.then(function () { return shGet(cache, f, done, total).then(function (u8) { files.push([f[0], u8]); }); });
+      }, Promise.resolve()).then(function () {
+        asrLog('sherpa-onnx：模型檔好了（' + Math.round((Date.now() - t0) / 1000) + ' 秒），啟動中');
+        return import('./vendor/sherpaw/index.js');
+      }).then(function (lib) {
+        return lib.initASRModule().then(function (mod) {
+          files.forEach(function (f) { mod.FS_createDataFile('/', f[0], f[1], true, true, true); });
+          sh.mod = mod;
+          sh.rec = lib.createOnlineRecognizer(mod, { modelConfig: { debug: 0 } });
+          sh.state = 'ready'; shProgress(100);
+          asrLog('sherpa-onnx：可以用了（共 ' + Math.round((Date.now() - t0) / 1000) + ' 秒）');
+          renderChecks();
+          return sh.rec;
+        });
+      });
+    }).catch(function (e) {
+      sh.state = 'error'; sh.err = (e && e.message) || String(e); sh.p = null;
+      asrLog('sherpa-onnx：載入失敗 ' + sh.err); renderChecks();
+      throw e;
+    });
+    return sh.p;
+  }
+  // 做成跟 SpeechRecognition 一樣的樣子（stop／abort／_local），讓重開、停止、看門狗的程式照常運作
+  function startSherpa() {
+    var r = { _sherpa: true, _local: true, lang: 'sherpa-onnx', _n: 0 };
+    r._id = (st.recN = (st.recN || 0) + 1);
+    var ms = null, ctx = null, proc = null, stream = null, last = '';
+    function end(why) {
+      if (r._ended) return; r._ended = true;
+      try { if (proc) { proc.onaudioprocess = null; proc.disconnect(); } } catch (e) {}
+      try { if (ctx) ctx.close(); } catch (e) {}
+      try { if (ms) ms.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+      try { if (stream) stream.free(); } catch (e) {}
+      asrLog('#' + r._id + ' 結束（' + why + '），共 ' + r._n + ' 次結果');
+      if (r._onEnded) setTimeout(r._onEnded, 50);
+    }
+    r.stop = function () { end('停止'); };
+    r.abort = function () { end('重開'); };
+    st.rec = r; st.lastStart = Date.now(); st.icut = '';
+    asrLog('#' + r._id + ' 開始 sherpa-onnx' + (pcActive() ? '，補標點開' : ''));
+    if (sh.state !== 'ready') setStatus('sherpa-onnx 中文模型' + (sh.state === 'loading' ? '下載中 ' + sh.pct + '%' : '準備中') + '（只要下載一次）');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { stopAll('這個瀏覽器不能錄音'); return; }
+    Promise.all([shLoad(), navigator.mediaDevices.getUserMedia({ audio: micConstraints() })]).then(function (x) {
+      ms = x[1];
+      if (r._ended || st.rec !== r || !st.running) { end('已經停了'); return; }
+      var rec = x[0], AC = window.AudioContext || window.webkitAudioContext;
+      stream = rec.createStream();
+      ctx = new AC();
+      var src = ctx.createMediaStreamSource(ms);
+      proc = ctx.createScriptProcessor(4096, 1, 1);
+      var mute = ctx.createGain(); mute.gain.value = 0;
+      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+      if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+      r._go = true; r._audio = true; asrLog('#' + r._id + ' 開始收音（' + ctx.sampleRate + ' Hz）');
+      updateStatus();
+      proc.onaudioprocess = function (e) {
+        if (r._ended || st.rec !== r) return;
+        stream.acceptWaveform(CR, downsample(e.inputBuffer.getChannelData(0), ctx.sampleRate));
+        while (rec.isReady(stream)) rec.decode(stream);
+        var raw = (rec.getResult(stream).text || '').trim();
+        var endp = rec.isEndpoint(stream);
+        if (raw !== last) {
+          last = raw;
+          if (raw) {
+            var tw = toTW(normCJK(raw.toLowerCase()), true);
+            if (!r._gotResult) asrLog('#' + r._id + ' 第一次出字'); r._gotResult = true; r._n++;
+            st.lastResult = Date.now(); st.quickEnds = 0;
+            setInterim(st.icut ? cutPrefix(st.icut, tw) : tw);
+          }
+        }
+        if (endp) {
+          if (raw) {
+            asrLog('#' + r._id + ' sherpa 原文：' + raw.slice(0, 80));
+            var fin = toTW(normCJK(raw.toLowerCase()), true);
+            if (st.icut) { fin = cutPrefix(st.icut, fin); st.icut = ''; }
+            if (fin) addPiece(fin); else if (st.cur) { st.cur.live = ''; updCur(); }
+          }
+          rec.reset(stream); last = '';
+        }
+      };
+    }).catch(function (e) {
+      if (r._ended || st.rec !== r) return;
+      var m = (e && e.name === 'NotAllowedError') ? '麥克風被擋住了。請點網址列左邊的圖示，把「麥克風」改成允許，再按開始。'
+            : 'sherpa-onnx 沒辦法啟動：' + ((e && e.message) || e) + '。可以在「設定與檢查」把中文改回 Chrome 本機或 Google 雲端。';
+      end('失敗'); stopAll(m);
+    });
+  }
 
   /* ---------- OpenAI 雲端辨識：網頁自己錄音，有停頓就切一段送去轉文字 ---------- */
   var OA_MODEL = 'gpt-transcribe';
@@ -1919,7 +2058,8 @@
   function asrLabel(lang) {
     var a = st.asrLocal[lang];
     if (!SR) return ['bad', '不支援'];
-    if (lang === 'zh' && load('zhCloud', '') === '1') return ['mid', 'Google 雲端（你選的，聲音會送到 Google）'];
+    if (lang === 'zh' && zhEng() === 'cloud') return ['mid', 'Google 雲端（你選的，聲音會送到 Google）'];
+    if (lang === 'zh' && zhEng() === 'sherpa') return sh.state === 'ready' ? ['ok', 'sherpa-onnx（在瀏覽器裡跑，聲音不外傳）'] : sh.state === 'error' ? ['bad', 'sherpa-onnx 載入失敗：' + sh.err] : ['mid', 'sherpa-onnx 模型' + (sh.state === 'loading' ? '下載中 ' + sh.pct + '%' : '還沒下載')];
     if (a === 'available') return ['ok', '本機辨識（聲音不外傳）'];
     if (a === 'downloadable') return ['mid', 'Google 雲端（可試著下載本機辨識）'];
     if (a === 'downloading') { if (lang === 'zh' && st.zhDl) return ['mid', '本機辨識下載中（' + (st.zhDl.t === 'zh-CN' ? '簡體' : '台灣繁體') + '，已等 ' + Math.round((Date.now() - st.zhDl.at) / 1000) + ' 秒；Chrome 不給進度，最多約 30 秒）']; return ['mid', 'Google 雲端（本機辨識準備中）']; }
@@ -2104,17 +2244,21 @@
     ['ja', 'en'].forEach(function (l) { if (st.trState[l] !== 'unavailable' && st.trState[l] !== 'available') getTranslator(l); });
     renderChecks();
   });
-  // v104：中文改用 Google 雲端辨識的開關
+  // v104：中文改用 Google 雲端辨識的開關；v105 改成三選一（Chrome 本機／Google 雲端／sherpa-onnx）
   (function () {
-    var cb = $('#zhCloud'); if (!cb) return;
-    cb.checked = load('zhCloud', '') === '1';
-    cb.addEventListener('change', function () {
-      store('zhCloud', cb.checked ? '1' : '');
-      asrLog('中文辨識改用 ' + (cb.checked ? 'Google 雲端' : '本機（能用時）'));
-      toast(cb.checked ? '中文改用 Google 雲端辨識' : '中文改回本機辨識（能用時）');
-      if (st.running && st.src === 'zh' && asrMode() === 'browser') restartRec();
-      renderChecks();
-    });
+    var rs = document.querySelectorAll('input[name="zhEng"]'); if (!rs.length) return;
+    var cur = zhEng();
+    for (var i = 0; i < rs.length; i++) {
+      rs[i].checked = rs[i].value === cur;
+      rs[i].addEventListener('change', function (e) {
+        var v = e.target.value; store('zhEng', v); store('zhCloud', '');
+        asrLog('中文辨識改用 ' + ZH_ENG_NAME[v]);
+        if (v === 'sherpa' && sh.state !== 'ready') { toast('開始下載 sherpa-onnx 中文模型（約 86 MB，只要下載一次）'); shLoad().catch(function () { toast('sherpa-onnx 模型載入失敗：' + sh.err); }); }
+        else toast('中文改用 ' + ZH_ENG_NAME[v]);
+        if (st.running && st.src === 'zh' && asrMode() === 'browser') restartRec();
+        renderChecks();
+      });
+    }
   })();
   $('#prepAsr').addEventListener('click', function () {
     if (!SR || typeof SR.install !== 'function') return;
