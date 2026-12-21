@@ -1,0 +1,32 @@
+<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>sherpa-onnx 測試</title>
+<body style="font:15px sans-serif;padding:12px">
+<h3>sherpa-onnx 中文辨識測試（用模型附的測試錄音，不用麥克風）</h3>
+<pre id="o"></pre>
+<script type="module">
+const o = document.getElementById('o'); const log = t => { o.textContent += t + '\n'; };
+const BASE = 'https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/';
+const F = [['encoder.onnx','encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx'],['decoder.onnx','decoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx'],['joiner.onnx','joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx'],['tokens.txt','tokens.txt']];
+const WAVS = ['TEST_MEETING_T0000000113.wav','TEST_MEETING_T0000000219.wav','DEV_T0000000000.wav'];
+async function get(u) { const c = await caches.open('mt-sherpa-v1'); let r = await c.match(u); if (!r) { r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); await c.put(u, r.clone()); } return new Uint8Array(await r.arrayBuffer()); }
+function wav(u8) { const dv = new DataView(u8.buffer); let p = 12, rate = 16000, ch = 1; while (p < u8.length) { const id = String.fromCharCode(...u8.slice(p, p+4)), n = dv.getUint32(p+4, true); if (id === 'fmt ') { ch = dv.getUint16(p+10, true); rate = dv.getUint32(p+12, true); } if (id === 'data') { const s = new Float32Array(n/2/ch); for (let i = 0; i < s.length; i++) s[i] = dv.getInt16(p+8+i*2*ch, true)/32768; return { s, rate }; } p += 8 + n; } }
+try {
+  let t0 = performance.now();
+  const files = []; for (const f of F) { files.push([f[0], await get(BASE + f[1])]); log('下載好 ' + f[0] + ' ' + files.at(-1)[1].length + ' bytes'); }
+  log('下載 ' + Math.round(performance.now()-t0) + ' ms');
+  t0 = performance.now();
+  const lib = await import('../vendor/sherpaw/index.js');
+  const mod = await lib.initASRModule();
+  for (const [n, u8] of files) mod.FS_createDataFile('/', n, u8, true, true, true);
+  const rec = lib.createOnlineRecognizer(mod, { modelConfig: { debug: 0 } });
+  log('啟動 ' + Math.round(performance.now()-t0) + ' ms');
+  for (const w of WAVS) {
+    const { s, rate } = wav(await get(BASE + 'test_wavs/' + w));
+    const st = rec.createStream(); const t1 = performance.now(); const parts = [];
+    for (let i = 0; i < s.length; i += 4096) { st.acceptWaveform(rate, s.subarray(i, i+4096)); while (rec.isReady(st)) rec.decode(st); if (rec.isEndpoint(st)) { const t = rec.getResult(st).text; if (t) parts.push(t); rec.reset(st); } }
+    st.inputFinished && st.inputFinished(); while (rec.isReady(st)) rec.decode(st); const t = rec.getResult(st).text; if (t) parts.push(t);
+    log(w + '（' + (s.length/rate).toFixed(1) + ' 秒聲音，花 ' + Math.round(performance.now()-t1) + ' ms）：' + parts.join(' ／ '));
+    st.free();
+  }
+  log('完成');
+} catch (e) { log('錯誤：' + (e && e.stack || e)); }
+</script>
