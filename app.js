@@ -32,6 +32,7 @@
     segs: [],
     cur: null,
     nextId: 1,
+    clearGen: 0,   // v120：按「清除」就加一，翻到一半的舊句子回來時就不用
     wake: null
   };
   if (!LANGS[st.src]) st.src = 'ja';
@@ -222,7 +223,7 @@
     return false;
   }
   function claudeTranslate(seg, text, onText, strict) {
-    var g0 = sum.gen;   // v112：以前這裡比對的 gen 沒有定義，Claude 翻譯每次都會出錯
+    var g0 = st.clearGen;   // v120：「清除」有自己的計數（以前和會後摘要共用 sum.gen，開會中按摘要，翻到一半的句子會一直是「…」）
     return getClient().then(function (c) {
       // v113：Jason 12/21「現在有標點符號模型…所以不用每句附上前幾句當參考，也不用講到一半先翻一次了」：每句只送這一句
       var user = '請把 <原文> 裡的內容翻成台灣慣用的繁體中文，只輸出 <譯文>中文譯文</譯文>：\n<原文>\n' + applyGloss(text) + '\n</原文>' +
@@ -251,7 +252,7 @@
       });
       return stream.finalMessage().then(function (m) {
         addClaudeUsage(m, model);
-        if (g0 !== sum.gen) return;   // 翻到一半按了「清除」
+        if (g0 !== st.clearGen) return;   // 翻到一半按了「清除」
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
         var z = applyGloss(fixZh(takeTr(m.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join(''), true)));
         if (!notZh(z, text)) return z;
@@ -345,6 +346,7 @@
           seg.zh = partial; renderSeg(seg);
         });
     p.then(function (zh) {
+      if (zh == null) return;   // v120：翻到一半按了「清除」，這句已經不在畫面上
       // v47：暫時翻譯突然短很多（Chrome 內建翻講到一半的日文，常漏掉大半句），先不換，保留原來的；4 秒後還是照新的
       if (!job.final && ok() && seg.zh && !seg.err && zh && zh.length < seg.zh.length * 0.75 && Date.now() - (seg.zhAt || 0) < 4000) return;
       if (ok()) {
@@ -1296,7 +1298,7 @@
       return;
     }
     clearTimeout(clearArm); clearArm = null; b.classList.remove('sure');
-    st.segs = []; st.cur = null; finalsQ = [];
+    st.segs = []; st.cur = null; finalsQ = []; st.clearGen++;
     store('log', []); store('spk', '{}');
     sum.gen++; sum.busy = false; sum.text = ''; sum.usd = 0; sum.at = 0; $('#sumText').textContent = ''; $('#sumBox').hidden = true;   // v64：會後摘要也一起清掉（Jason 12/20）
     showEmpty(); toast('已清除');
@@ -1525,6 +1527,7 @@
       var acc = '';
       stream.on('text', function (d) { if (gen !== sum.gen) return; acc += d; sum.text = toTW(acc); $('#sumText').textContent = sum.text; });
       return stream.finalMessage().then(function (m) {
+        if (gen !== sum.gen) return;   // v120：整理到一半按了「清除」
         if (m.stop_reason === 'refusal') { var e = new Error('refusal'); e.refusal = true; throw e; }
         var u = m.usage || {}, inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
         var pr = claudePrice(CLAUDE_PRICE[m.model] ? m.model : model, inT);
